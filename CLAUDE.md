@@ -1,0 +1,5 @@
+- Run `npm test` from the root; it builds shared before testing server.
+- Run `npm run typecheck` from the root; it builds shared first.
+- Edit only `shared/src/catalog.ts` to change or add models.
+- Confirm new model IDs against the official docs linked in this file.
+- Keep the `.js` extension on relative imports in server code.
