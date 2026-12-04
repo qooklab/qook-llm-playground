@@ -1,0 +1,203 @@
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { ChatCompletionResponse } from '@qook/shared';
+import { createApp } from '../app.js';
+import type { AppConfig } from '../env.js';
+
+type Reply = { status: number; body?: unknown; headers?: Record<string, string>; sse?: string[] };
+type Script = (provider: 'groq' | 'gemini', model: string, stream: boolean) => Reply;
+
+/** 제공사 대신 응답하는 가짜 fetch. 호출 기록도 남깁니다. */
+function mockFetch(script: Script) {
+  const calls: Array<{ provider: string; model: string; auth: string | null }> = [];
+  const impl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const provider = url.includes('groq.com') ? 'groq' : 'gemini';
+    const body = JSON.parse(String(init?.body));
+    calls.push({ provider, model: body.model, auth: new Headers(init?.headers).get('authorization') });
+    const r = script(provider, body.model, Boolean(body.stream));
+    if (r.sse) {
+      const text = r.sse.map((d) => `data: ${d}\n\n`).join('');
+      return new Response(text, { status: r.status, headers: { 'content-type': 'text/event-stream', ...r.headers } });
+    }
+    return new Response(JSON.stringify(r.body ?? {}), { status: r.status, headers: { 'content-type': 'application/json', ...r.headers } });
+  }) as typeof fetch;
+  return { impl, calls };
+}
+
+function completion(text: string, model: string): Reply {
+  return {
+    status: 200,
+    body: {
+      id: 'x',
+      object: 'chat.completion',
+      created: 1,
+      model,
+      choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }],
+    },
+  };
+}
+
+const servers: Server[] = [];
+afterEach(() => {
+  for (const s of servers.splice(0)) s.close();
+});
+
+async function start(keys: AppConfig['apiKeys'], script: Script, extra: Partial<AppConfig> = {}) {
+  const config: AppConfig = { port: 0, host: '127.0.0.1', apiKeys: keys, upstreamTimeoutMs: 5000, ...extra };
+  const fetchMock = mockFetch(script);
+  const { app } = createApp(config, { fetch: fetchMock.impl });
+  const server = await new Promise<Server>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  servers.push(server);
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (body: unknown, headers: Record<string, string> = {}) =>
+    fetch(`${base}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
+  return { base, post, calls: fetchMock.calls };
+}
+
+const msgs = [{ role: 'user', content: '안녕하세요' }];
+const BOTH = { groq: 'gk', gemini: 'gm' };
+
+describe('POST /v1/chat/completions', () => {
+  it('auto: 첫 제공사가 429면 다른 제공사로 전환하고 전환 여부를 알려 준다', async () => {
+    const { post, calls } = await start(BOTH, (p, m) =>
+      p === 'gemini' ? { status: 429, body: { error: { message: 'quota' } }, headers: { 'retry-after': '20' } } : completion('네, 안녕하세요', m),
+    );
+    const res = await post({ model: 'auto', messages: msgs });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-routed-via')).toBe('groq/llama-3.3-70b-versatile');
+    expect(res.headers.get('x-fallback-attempts')).toBe('1');
+    expect(res.headers.get('x-routing-mode')).toBe('auto');
+    const body = (await res.json()) as ChatCompletionResponse;
+    expect(body.model).toBe('groq/llama-3.3-70b-versatile');
+    expect(body._routed_via).toMatchObject({ provider: 'groq', fallback: true, auto: true });
+    expect(body._routed_via!.attempts[0]).toMatchObject({ provider: 'gemini', errorClass: 'rate_limit', status: 429 });
+    expect(calls.map((c) => c.provider)).toEqual(['gemini', 'groq']);
+    expect(calls[0].auth).toBe('Bearer gm');
+  });
+
+  it('auto: 쿨다운 중인 모델은 다음 요청에서 뒤로 밀린다', async () => {
+    let geminiFails = true;
+    const { post, calls } = await start(BOTH, (p, m) =>
+      p === 'gemini' && geminiFails ? { status: 503, body: {} } : completion('ok', m),
+    );
+    await post({ messages: msgs });
+    geminiFails = false;
+    calls.length = 0;
+    const res = await post({ messages: msgs });
+    expect(res.headers.get('x-routed-via')).toBe('groq/llama-3.3-70b-versatile');
+    expect(res.headers.get('x-fallback-attempts')).toBeNull();
+    expect(calls).toHaveLength(1);
+  });
+
+  it('auto: 키가 하나뿐이면 그 제공사만 쓰고, 429면 같은 제공사의 다음 모델로 넘어간다', async () => {
+    const { post, calls } = await start({ gemini: 'gm' }, (_p, m) =>
+      m === 'gemini-3.8-flash' ? { status: 429, body: {} } : completion('ok', m),
+    );
+    const res = await post({ messages: msgs });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-routed-via')).toBe('gemini/gemini-3.5-flash-lite');
+    expect(calls.every((c) => c.provider === 'gemini')).toBe(true);
+  });
+
+  it('auto: 서버 장애(5xx)면 같은 제공사의 다른 모델은 건너뛴다', async () => {
+    const { post, calls } = await start(BOTH, () => ({ status: 500, body: {} }));
+    const res = await post({ messages: msgs });
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.error.attempts).toHaveLength(2);
+    expect(calls.map((c) => c.provider)).toEqual(['gemini', 'groq']);
+  });
+
+  it('직접 선택한 모델은 실패해도 전환하지 않는다', async () => {
+    const { post, calls } = await start(BOTH, () => ({ status: 429, body: { error: { message: 'Rate limit reached' } } }));
+    const res = await post({ model: 'groq/openai/gpt-oss-20b', messages: msgs });
+    expect(res.status).toBe(429);
+    const body = await res.json();
+    expect(body.error.message).toContain('Rate limit reached');
+    expect(body.error.attempts).toHaveLength(1);
+    expect(calls).toEqual([expect.objectContaining({ provider: 'groq', model: 'openai/gpt-oss-20b' })]);
+  });
+
+  it('키 문제를 400으로 알리는 제공사(Gemini)도 키 오류로 보고 전환한다', async () => {
+    const { post, calls } = await start(BOTH, (p, m) =>
+      p === 'gemini'
+        ? { status: 400, body: [{ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } }] }
+        : completion('ok', m),
+    );
+    const res = await post({ messages: msgs });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-fallback-trail')).toBe('gemini/gemini-3.8-flash=auth');
+    expect(calls.map((c) => c.provider)).toEqual(['gemini', 'groq']);
+  });
+
+  it('400은 요청 문제이므로 auto에서도 바로 돌려준다', async () => {
+    const { post, calls } = await start(BOTH, () => ({ status: 400, body: { error: { message: 'bad' } } }));
+    const res = await post({ messages: msgs });
+    expect(res.status).toBe(400);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('키가 없으면 503과 안내 메시지를 돌려준다', async () => {
+    const { post } = await start({}, () => completion('x', 'x'));
+    const res = await post({ messages: msgs });
+    expect(res.status).toBe(503);
+    expect((await res.json()).error.code).toBe('no_providers_configured');
+  });
+
+  it('키가 없는 제공사의 모델을 고르면 503, 없는 모델이면 404', async () => {
+    const { post } = await start({ groq: 'gk' }, () => completion('x', 'x'));
+    expect((await post({ model: 'gemini/gemini-3.8-flash', messages: msgs })).status).toBe(503);
+    expect((await post({ model: 'nope/model', messages: msgs })).status).toBe(404);
+  });
+
+  it('스트리밍: 시작 전 실패는 전환하고, 헤더와 조각을 그대로 전달한다', async () => {
+    const chunk = (t: string) => JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta: { content: t }, finish_reason: null }] });
+    const { post } = await start(BOTH, (p) =>
+      p === 'gemini' ? { status: 503, body: {} } : { status: 200, sse: [chunk('안녕'), chunk('하세요'), '[DONE]'] },
+    );
+    const res = await post({ messages: msgs, stream: true });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    expect(res.headers.get('x-routed-via')).toBe('groq/llama-3.3-70b-versatile');
+    expect(res.headers.get('x-fallback-attempts')).toBe('1');
+    const text = await res.text();
+    expect(text).toContain('"content":"안녕"');
+    expect(text).toContain('"model":"groq/llama-3.3-70b-versatile"');
+    expect(text.trim().endsWith('data: [DONE]')).toBe(true);
+  });
+
+  it('잘못된 요청 본문은 400', async () => {
+    const { post } = await start(BOTH, () => completion('x', 'x'));
+    expect((await post({ messages: [] })).status).toBe(400);
+  });
+
+  it('APP_TOKEN이 설정되면 토큰 없는 요청을 막는다', async () => {
+    const { post } = await start(BOTH, (_p, m) => completion('ok', m), { appToken: 'secret' });
+    expect((await post({ messages: msgs })).status).toBe(401);
+    expect((await post({ messages: msgs }, { authorization: 'Bearer secret' })).status).toBe(200);
+  });
+});
+
+describe('GET /v1/models, /api/status', () => {
+  it('키가 있는 제공사의 모델만 보여 주고, 키 값은 노출하지 않는다', async () => {
+    const { base } = await start({ groq: 'gk-secret' }, () => completion('x', 'x'));
+    const models = await (await fetch(`${base}/v1/models`)).json();
+    const ids: string[] = models.data.map((m: { id: string }) => m.id);
+    expect(ids).toContain('auto');
+    expect(ids).toContain('groq/llama-3.3-70b-versatile');
+    expect(ids.some((id) => id.startsWith('gemini/'))).toBe(false);
+    const statusText = await (await fetch(`${base}/api/status`)).text();
+    expect(statusText).not.toContain('gk-secret');
+    expect(JSON.parse(statusText).providers).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'groq', configured: true }), expect.objectContaining({ id: 'gemini', configured: false })]),
+    );
+  });
+});

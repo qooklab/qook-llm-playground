@@ -1,0 +1,87 @@
+// 모델 선택 단계입니다. freellmapi의 resolveRoutingChain/routeRequest(server/src/services/router.ts)를
+// 참고했습니다. 원본은 프로필·점수·키 선택까지 하지만, 여기서는 두 가지만 합니다.
+//   - auto: catalog의 autoPriority 순서대로, 키가 있는 제공사의 모델만 후보로 둡니다.
+//   - 직접 선택: 그 모델 하나만 후보로 둡니다 (전환하지 않음).
+
+import { autoChain, findModel, isAutoModel, PROVIDERS, type ModelInfo, type ProviderId } from '@qook/shared';
+import type { ProviderRegistry } from './providers/index.js';
+
+export class RouteError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(message);
+    this.name = 'RouteError';
+  }
+}
+
+export interface RoutePlan {
+  auto: boolean;
+  candidates: ModelInfo[];
+}
+
+/** 메모리 쿨다운: '<제공사>/<모델>' → 다시 써도 되는 시각(ms) */
+export class CooldownTracker {
+  private readonly until = new Map<string, number>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  set(model: ModelInfo, ms: number): void {
+    if (ms <= 0) return;
+    const prev = this.until.get(model.id) ?? 0;
+    this.until.set(model.id, Math.max(prev, this.now() + ms));
+  }
+
+  isCooling(model: ModelInfo): boolean {
+    const t = this.until.get(model.id);
+    if (t === undefined) return false;
+    if (t <= this.now()) {
+      this.until.delete(model.id);
+      return false;
+    }
+    return true;
+  }
+
+  clear(): void {
+    this.until.clear();
+  }
+}
+
+function noKeysMessage(): string {
+  const names = Object.values(PROVIDERS).map((p) => p.envKey).join(' 또는 ');
+  return `설정된 API 키가 없습니다. 서버의 .env에 ${names}를 넣고 서버를 다시 시작하세요.`;
+}
+
+export function planRoute(modelId: string | undefined, registry: ProviderRegistry, cooldowns: CooldownTracker): RoutePlan {
+  if (registry.size === 0) {
+    throw new RouteError(noKeysMessage(), 503, 'no_providers_configured');
+  }
+
+  if (isAutoModel(modelId)) {
+    const usable = autoChain().filter((m) => registry.has(m.provider));
+    if (usable.length === 0) {
+      throw new RouteError('자동 모드에 쓸 수 있는 모델이 없습니다.', 503, 'no_auto_candidates');
+    }
+    // 쿨다운 중인 모델은 뒤로 미룹니다. 전부 쿨다운 중이어도 요청 자체는 시도합니다.
+    const ready = usable.filter((m) => !cooldowns.isCooling(m));
+    const cooling = usable.filter((m) => cooldowns.isCooling(m));
+    return { auto: true, candidates: [...ready, ...cooling] };
+  }
+
+  const model = findModel(modelId!);
+  if (!model) {
+    throw new RouteError(`알 수 없는 모델입니다: ${modelId}. GET /v1/models에서 목록을 확인하세요.`, 404, 'model_not_found');
+  }
+  if (!registry.has(model.provider)) {
+    const p = PROVIDERS[model.provider as ProviderId];
+    throw new RouteError(
+      `${p.name} 키가 설정되지 않아 ${model.id} 모델을 쓸 수 없습니다. .env에 ${p.envKey}를 넣으세요.`,
+      503,
+      'provider_not_configured',
+    );
+  }
+  // 직접 선택은 쿨다운과 상관없이 시도합니다 (재시도 버튼이 실제로 다시 호출하도록).
+  return { auto: false, candidates: [model] };
+}

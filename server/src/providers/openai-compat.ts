@@ -1,0 +1,250 @@
+// OpenAI 호환 /chat/completions 어댑터입니다. Groq와 Gemini 모두 이 클래스 하나로 호출합니다.
+// 구조는 freellmapi의 OpenAICompatProvider(server/src/providers/openai-compat.ts)와
+// BaseProvider(server/src/providers/base.ts)를 참고해 필요한 부분만 새로 작성했습니다.
+
+import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage, ProviderId } from '@qook/shared';
+import { parseRetryAfterMs } from '../lib/freellmapi-adapted.js';
+import { ProviderError } from './errors.js';
+
+export type FetchLike = typeof fetch;
+
+export interface CallOptions {
+  temperature?: number;
+  max_tokens?: number;
+  /** 클라이언트 연결이 끊기면 업스트림 요청도 멈춥니다. */
+  signal?: AbortSignal;
+}
+
+export interface ProviderAdapter {
+  id: ProviderId;
+  chat(model: string, messages: ChatMessage[], opts: CallOptions): Promise<ChatCompletionResponse>;
+  /** 첫 조각을 받은 뒤에 돌려줍니다. 첫 조각 전의 실패는 여기서 던집니다. */
+  stream(model: string, messages: ChatMessage[], opts: CallOptions): Promise<AsyncGenerator<ChatCompletionChunk>>;
+}
+
+interface Settings {
+  id: ProviderId;
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  timeoutMs: number;
+  fetch: FetchLike;
+}
+
+/** 스트림 도중 이만큼 아무것도 오지 않으면 끊습니다. */
+const STREAM_IDLE_MS = 60_000;
+
+export class OpenAICompatProvider implements ProviderAdapter {
+  readonly id: ProviderId;
+
+  constructor(private readonly s: Settings) {
+    this.id = s.id;
+  }
+
+  private body(model: string, messages: ChatMessage[], opts: CallOptions, stream: boolean) {
+    // 엄격한 제공사(Groq 등)를 위해 허용된 필드만 보냅니다 (원본 STRICT_PLATFORMS와 같은 취지).
+    const body: Record<string, unknown> = {
+      model,
+      messages: messages.map((m) => ({ role: m.role, content: m.content })),
+      stream,
+    };
+    if (opts.temperature !== undefined) body.temperature = opts.temperature;
+    if (opts.max_tokens !== undefined) body.max_tokens = opts.max_tokens;
+    return JSON.stringify(body);
+  }
+
+  /** 요청을 보내고, 성공 상태 코드면 Response를 돌려줍니다. 실패면 ProviderError를 던집니다. */
+  private async send(model: string, payload: string, controller: AbortController): Promise<Response> {
+    let res: Response;
+    try {
+      res = await this.s.fetch(`${this.s.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${this.s.apiKey}`,
+        },
+        body: payload,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      throw this.transportError(model, err, controller);
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new ProviderError(
+        `${this.s.name} API 오류 ${res.status}: ${extractMessage(text) || res.statusText}`,
+        this.id,
+        model,
+        res.status,
+        parseRetryAfterMs(res.headers.get('retry-after')),
+      );
+    }
+    return res;
+  }
+
+  private transportError(model: string, err: unknown, controller: AbortController): ProviderError {
+    if (controller.signal.aborted) {
+      const reason = controller.signal.reason;
+      const timedOut = reason instanceof Error && reason.name === 'TimeoutError';
+      return new ProviderError(
+        timedOut ? `${this.s.name} 응답 시간 초과` : `${this.s.name} 요청이 취소되었습니다`,
+        this.id,
+        model,
+        undefined,
+        undefined,
+        timedOut ? 'timeout' : 'network',
+      );
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    return new ProviderError(`${this.s.name} 연결 실패: ${msg}`, this.id, model, undefined, undefined, 'network');
+  }
+
+  /** 시간 제한과 클라이언트 취소를 하나의 AbortController로 묶습니다. */
+  private controller(signal?: AbortSignal): { controller: AbortController; clear: () => void; reset: (ms: number) => void } {
+    const controller = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const reset = (ms: number) => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(new DOMException('timeout', 'TimeoutError')), ms);
+    };
+    reset(this.s.timeoutMs);
+    const onAbort = () => controller.abort(signal?.reason);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const clear = () => {
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    return { controller, clear, reset };
+  }
+
+  async chat(model: string, messages: ChatMessage[], opts: CallOptions): Promise<ChatCompletionResponse> {
+    const { controller, clear } = this.controller(opts.signal);
+    try {
+      const res = await this.send(model, this.body(model, messages, opts, false), controller);
+      let data: ChatCompletionResponse;
+      try {
+        data = (await res.json()) as ChatCompletionResponse;
+      } catch (err) {
+        throw this.transportError(model, err, controller);
+      }
+      const content = data?.choices?.[0]?.message?.content;
+      if (typeof content !== 'string' || content.length === 0) {
+        throw new ProviderError(`${this.s.name}가 빈 응답을 보냈습니다`, this.id, model, undefined, undefined, 'empty');
+      }
+      return data;
+    } finally {
+      clear();
+    }
+  }
+
+  async stream(model: string, messages: ChatMessage[], opts: CallOptions): Promise<AsyncGenerator<ChatCompletionChunk>> {
+    const { controller, clear, reset } = this.controller(opts.signal);
+    let res: Response;
+    try {
+      res = await this.send(model, this.body(model, messages, opts, true), controller);
+    } catch (err) {
+      clear();
+      throw err;
+    }
+    if (!res.body) {
+      clear();
+      throw new ProviderError(`${this.s.name}가 빈 스트림을 보냈습니다`, this.id, model, undefined, undefined, 'empty');
+    }
+
+    const chunks = readSse(res.body);
+    const self = this;
+    // 첫 조각을 미리 읽어서, 시작 직후의 실패도 전환 루프가 처리할 수 있게 합니다.
+    let first: IteratorResult<ChatCompletionChunk>;
+    try {
+      first = await chunks.next();
+    } catch (err) {
+      clear();
+      throw err instanceof ProviderError ? err : self.transportError(model, err, controller);
+    }
+    if (first.done) {
+      clear();
+      throw new ProviderError(`${this.s.name}가 빈 스트림을 보냈습니다`, this.id, model, undefined, undefined, 'empty');
+    }
+    reset(STREAM_IDLE_MS);
+
+    async function* rest(): AsyncGenerator<ChatCompletionChunk> {
+      try {
+        yield first.value;
+        while (true) {
+          let next: IteratorResult<ChatCompletionChunk>;
+          try {
+            next = await chunks.next();
+          } catch (err) {
+            throw err instanceof ProviderError ? err : self.transportError(model, err, controller);
+          }
+          if (next.done) return;
+          reset(STREAM_IDLE_MS);
+          yield next.value;
+        }
+      } finally {
+        clear();
+        controller.abort();
+      }
+    }
+    return rest();
+
+    async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<ChatCompletionChunk> {
+      const reader = body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let idx: number;
+          while ((idx = buffer.search(/\r?\n\r?\n/)) !== -1) {
+            const event = buffer.slice(0, idx);
+            buffer = buffer.slice(idx).replace(/^\r?\n\r?\n/, '');
+            const data = event
+              .split(/\r?\n/)
+              .filter((l) => l.startsWith('data:'))
+              .map((l) => l.slice(5).trimStart())
+              .join('\n');
+            if (!data) continue;
+            if (data === '[DONE]') return;
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(data);
+            } catch {
+              continue;
+            }
+            const errBody = (parsed as { error?: { message?: string; code?: number } }).error;
+            if (errBody) {
+              throw new ProviderError(
+                `${self.s.name} 스트림 오류: ${errBody.message ?? '알 수 없는 오류'}`,
+                self.id,
+                model,
+                typeof errBody.code === 'number' ? errBody.code : undefined,
+                undefined,
+                'stream',
+              );
+            }
+            yield parsed as ChatCompletionChunk;
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    }
+  }
+}
+
+/** 제공사 오류 본문에서 사람이 읽을 메시지를 꺼냅니다. Gemini는 배열로 감싸 보내기도 합니다. */
+function extractMessage(text: string): string {
+  if (!text) return '';
+  try {
+    let parsed: unknown = JSON.parse(text);
+    if (Array.isArray(parsed)) parsed = parsed[0];
+    const msg = (parsed as { error?: { message?: string } })?.error?.message;
+    if (msg) return msg.slice(0, 300);
+  } catch {
+    /* 본문이 JSON이 아니면 앞부분만 씁니다 */
+  }
+  return text.slice(0, 300);
+}

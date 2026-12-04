@@ -1,0 +1,26 @@
+{
+  "name": "@qook/monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "개인·수업용 LLM 플레이그라운드: 무료 플랜 제공사 두 곳을 /v1/chat/completions 하나로 묶습니다.",
+  "license": "MIT",
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "npm run build -w shared && concurrently --kill-others-on-fail --names shared,server,client \"npm run dev -w shared\" \"npm run dev -w server\" \"npm run dev -w client\"",
+    "build": "npm run build -w shared && npm run build -w server && npm run build -w client",
+    "start": "npm run start -w server",
+    "test": "npm run build -w shared && npm run test -w server",
+    "typecheck": "npm run build -w shared && npm run typecheck -w server && npm run typecheck -w client"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": {
+    "node": ">=20.18.0",
+    "npm": ">=10.0.0"
+  }
+}

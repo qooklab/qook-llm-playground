@@ -1,0 +1,79 @@
+import type { ProviderId } from '@qook/shared';
+import { isRetryableMessage, isRetryableStatus } from '../lib/freellmapi-adapted.js';
+
+/**
+ * 제공사 호출이 실패했을 때 던지는 오류입니다.
+ * freellmapi의 providerHttpError처럼 HTTP 상태와 Retry-After를 오류에 붙여서
+ * 전환 루프가 메시지 문자열이 아니라 구조화된 값으로 판단하게 합니다.
+ */
+export class ProviderError extends Error {
+  constructor(
+    message: string,
+    readonly provider: ProviderId,
+    readonly model: string,
+    readonly status?: number,
+    readonly retryAfterMs?: number,
+    /** 'timeout' | 'network' | 'stream' 처럼 상태 코드가 없는 실패의 종류 */
+    readonly kind?: 'timeout' | 'network' | 'stream' | 'empty',
+  ) {
+    super(message);
+    this.name = 'ProviderError';
+  }
+}
+
+export type ErrorClass = 'rate_limit' | 'auth' | 'server' | 'timeout' | 'network' | 'not_found' | 'bad_request' | 'other';
+
+/**
+ * 키 문제를 400으로 알려 주는 제공사가 있습니다 (Gemini: 400 "API key not valid").
+ * freellmapi의 isKeyAuthError(server/src/lib/error-classify.ts)처럼 메시지로 한 번 더 판단합니다.
+ */
+const KEY_PROBLEM = /api[ _-]?key|invalid[ _-]?key|unauthenticated|unauthorized|permission denied/i;
+
+export function classifyError(err: unknown): ErrorClass {
+  if (err instanceof ProviderError) {
+    const s = err.status;
+    if (s === 429) return 'rate_limit';
+    if (s === 401 || s === 403) return 'auth';
+    if (s === 400 && KEY_PROBLEM.test(err.message)) return 'auth';
+    if (s === 404 || s === 410) return 'not_found';
+    if (s !== undefined && s >= 500) return 'server';
+    if (s === 400 || s === 422) return 'bad_request';
+    if (err.kind === 'timeout') return 'timeout';
+    if (err.kind === 'network') return 'network';
+    if (err.kind === 'stream' || err.kind === 'empty') return 'server';
+  }
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err);
+  if (msg.includes('timeout') || msg.includes('aborted')) return 'timeout';
+  if (msg.includes('fetch failed') || msg.includes('econn')) return 'network';
+  return 'other';
+}
+
+/**
+ * 자동 모드에서 다른 제공사로 넘어갈 만한 오류인지 판단합니다.
+ * 키 문제(401·403)도 다른 제공사는 정상일 수 있으므로 넘어갑니다.
+ */
+export function shouldFailover(err: unknown): boolean {
+  const cls = classifyError(err);
+  if (cls === 'bad_request') return false;
+  if (cls === 'auth') return true;
+  if (err instanceof ProviderError) {
+    if (err.status !== undefined) return isRetryableStatus(err.status);
+    if (err.kind) return true;
+  }
+  return isRetryableMessage(err instanceof Error ? err.message : String(err));
+}
+
+/** 쿨다운 길이. Retry-After가 있으면 그 값을 우선합니다. */
+export function cooldownMsFor(err: unknown): number {
+  const cls = classifyError(err);
+  const hinted = err instanceof ProviderError ? err.retryAfterMs : undefined;
+  switch (cls) {
+    case 'rate_limit': return Math.max(hinted ?? 0, 30_000);
+    case 'auth': return 5 * 60_000;
+    case 'not_found': return 10 * 60_000;
+    case 'server':
+    case 'timeout':
+    case 'network': return Math.max(hinted ?? 0, 15_000);
+    default: return 0;
+  }
+}
