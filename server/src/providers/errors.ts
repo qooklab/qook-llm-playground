@@ -21,7 +21,7 @@ export class ProviderError extends Error {
   }
 }
 
-export type ErrorClass = 'rate_limit' | 'auth' | 'server' | 'timeout' | 'network' | 'not_found' | 'bad_request' | 'other';
+export type ErrorClass = 'rate_limit' | 'auth' | 'billing' | 'server' | 'timeout' | 'network' | 'not_found' | 'bad_request' | 'other';
 
 /**
  * 키 문제를 400으로 알려 주는 제공사가 있습니다 (Gemini: 400 "API key not valid").
@@ -35,6 +35,8 @@ export function classifyError(err: unknown): ErrorClass {
     if (s === 429) return 'rate_limit';
     if (s === 401 || s === 403) return 'auth';
     if (s === 400 && KEY_PROBLEM.test(err.message)) return 'auth';
+    // 402: 결제 필요 (예: Gemini 선불 크레딧 소진). 원본 freellmapi도 402는 다른 후보로 넘기고 길게 쉬게 합니다.
+    if (s === 402) return 'billing';
     if (s === 404 || s === 410) return 'not_found';
     if (s !== undefined && s >= 500) return 'server';
     if (s === 400 || s === 422) return 'bad_request';
@@ -55,7 +57,7 @@ export function classifyError(err: unknown): ErrorClass {
 export function shouldFailover(err: unknown): boolean {
   const cls = classifyError(err);
   if (cls === 'bad_request') return false;
-  if (cls === 'auth') return true;
+  if (cls === 'auth' || cls === 'billing') return true;
   if (err instanceof ProviderError) {
     if (err.status !== undefined) return isRetryableStatus(err.status);
     if (err.kind) return true;
@@ -70,6 +72,8 @@ export function cooldownMsFor(err: unknown): number {
   switch (cls) {
     case 'rate_limit': return Math.max(hinted ?? 0, 30_000);
     case 'auth': return 5 * 60_000;
+    // 결제 문제는 사람이 고쳐야 풀리므로 길게 쉽니다 (서버를 다시 시작하면 초기화됩니다).
+    case 'billing': return 60 * 60_000;
     case 'not_found': return 10 * 60_000;
     case 'server':
     case 'timeout':

@@ -55,19 +55,25 @@ npm start
 
 ## 지원 모델
 
-2026-12-05에 공식 문서([Groq Models](https://console.groq.com/docs/models), [Gemini Models](https://ai.google.dev/gemini-api/docs/models))에서 확인한 모델입니다. 목록은 [`shared/src/catalog.ts`](shared/src/catalog.ts) 한 곳에서 관리합니다. 제공사가 모델을 바꾸면 이 파일만 고치면 됩니다.
+2026-12-05에 공식 문서([Groq Models](https://console.groq.com/docs/models), [Gemini Models](https://ai.google.dev/gemini-api/docs/models))와 무료 계정의 `GET /models` 응답으로 확인한 모델입니다. 목록은 [`shared/src/catalog.ts`](shared/src/catalog.ts) 한 곳에서 관리합니다. 제공사가 모델을 바꾸면 이 파일만 고치면 됩니다.
 
 | API에서 쓰는 ID | 자동 모드 순서 |
 |---|---|
 | `gemini/gemini-3.8-flash` | 1 |
-| `groq/llama-3.3-70b-versatile` | 2 |
+| `groq/openai/gpt-oss-120b` | 2 |
 | `gemini/gemini-3.5-flash-lite` | 3 |
 | `groq/openai/gpt-oss-20b` | 4 |
 | `gemini/gemini-3.6-flash` | (직접 선택만) |
-| `groq/openai/gpt-oss-120b` | (직접 선택만) |
-| `groq/llama-3.1-8b-instant` | (직접 선택만) |
+| `groq/qwen/qwen3.8-27b` | (직접 선택만, 미리보기 모델) |
 
-Groq는 프로덕션 모델만, Gemini는 무료 등급이 있는 안정판 모델만 넣었습니다. 미리보기(preview) 모델은 예고 없이 사라질 수 있어 뺐습니다.
+Gemini는 무료 등급이 있는 안정판 모델만 넣었습니다. Groq의 Llama 모델은 문서에 프로덕션으로 나오지만 일반 무료 계정에서는 쓸 수 없어(호출하면 404) 뺐습니다. 미리보기 모델인 Qwen은 예고 없이 사라질 수 있어 자동 모드에는 넣지 않고 직접 선택만 할 수 있게 했습니다.
+
+내 키로 어떤 모델을 쓸 수 있는지는 아래처럼 확인할 수 있습니다.
+
+```bash
+curl https://api.groq.com/openai/v1/models -H "Authorization: Bearer $GROQ_API_KEY"
+curl https://generativelanguage.googleapis.com/v1beta/openai/models -H "Authorization: Bearer $GEMINI_API_KEY"
+```
 
 ## API 사용법
 
@@ -82,7 +88,7 @@ curl http://127.0.0.1:3001/v1/chat/completions \
 응답 헤더와 본문에서 실제로 답한 모델을 확인할 수 있습니다.
 
 ```http
-X-Routed-Via: groq/llama-3.3-70b-versatile
+X-Routed-Via: groq/openai/gpt-oss-120b
 X-Routing-Mode: auto
 X-Fallback-Attempts: 1
 X-Fallback-Trail: gemini/gemini-3.8-flash=rate_limit
@@ -90,11 +96,11 @@ X-Fallback-Trail: gemini/gemini-3.8-flash=rate_limit
 
 ```json
 {
-  "model": "groq/llama-3.3-70b-versatile",
+  "model": "groq/openai/gpt-oss-120b",
   "choices": [ ... ],
   "_routed_via": {
     "provider": "groq",
-    "model": "llama-3.3-70b-versatile",
+    "model": "openai/gpt-oss-120b",
     "auto": true,
     "fallback": true,
     "attempts": [{ "provider": "gemini", "model": "gemini-3.8-flash", "errorClass": "rate_limit", "status": 429 }]

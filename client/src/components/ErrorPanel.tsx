@@ -30,6 +30,18 @@ export function ErrorPanel({ message, attempts = [], onRetry, retryLabel = '다�
           ))}
         </ul>
       )}
+      {attempts.some((a) => a.errorClass === 'billing') && (
+        <p className="mt-2 text-[14px]">
+          Gemini 키가 결제가 연결된 Google 프로젝트에 있어 무료 한도가 적용되지 않았습니다. 결제를 연결하지 않은 새 프로젝트에서 키를 다시 만들면 무료로 쓸 수
+          있습니다.{' '}
+          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="underline underline-offset-2">
+            키 다시 만들기
+          </a>
+        </p>
+      )}
+      {attempts.some((a) => a.errorClass === 'not_found') && (
+        <p className="mt-2 text-[14px]">이 계정에서 쓸 수 없는 모델입니다. 다른 모델을 골라 보세요.</p>
+      )}
       {onRetry && (
         <button
           type="button"

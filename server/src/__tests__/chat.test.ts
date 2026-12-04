@@ -72,11 +72,11 @@ describe('POST /v1/chat/completions', () => {
     );
     const res = await post({ model: 'auto', messages: msgs });
     expect(res.status).toBe(200);
-    expect(res.headers.get('x-routed-via')).toBe('groq/llama-3.3-70b-versatile');
+    expect(res.headers.get('x-routed-via')).toBe('groq/openai/gpt-oss-120b');
     expect(res.headers.get('x-fallback-attempts')).toBe('1');
     expect(res.headers.get('x-routing-mode')).toBe('auto');
     const body = (await res.json()) as ChatCompletionResponse;
-    expect(body.model).toBe('groq/llama-3.3-70b-versatile');
+    expect(body.model).toBe('groq/openai/gpt-oss-120b');
     expect(body._routed_via).toMatchObject({ provider: 'groq', fallback: true, auto: true });
     expect(body._routed_via!.attempts[0]).toMatchObject({ provider: 'gemini', errorClass: 'rate_limit', status: 429 });
     expect(calls.map((c) => c.provider)).toEqual(['gemini', 'groq']);
@@ -92,7 +92,7 @@ describe('POST /v1/chat/completions', () => {
     geminiFails = false;
     calls.length = 0;
     const res = await post({ messages: msgs });
-    expect(res.headers.get('x-routed-via')).toBe('groq/llama-3.3-70b-versatile');
+    expect(res.headers.get('x-routed-via')).toBe('groq/openai/gpt-oss-120b');
     expect(res.headers.get('x-fallback-attempts')).toBeNull();
     expect(calls).toHaveLength(1);
   });
@@ -138,6 +138,26 @@ describe('POST /v1/chat/completions', () => {
     expect(calls.map((c) => c.provider)).toEqual(['gemini', 'groq']);
   });
 
+  it('402(결제 필요, 예: Gemini 선불 크레딧 소진)면 다른 제공사로 전환하고 그 제공사를 길게 쉬게 한다', async () => {
+    const { post, calls } = await start(BOTH, (p, m) =>
+      p === 'gemini'
+        ? { status: 402, body: { error: { code: 402, message: 'Your prepayment credits are depleted.' } } }
+        : completion('ok', m),
+    );
+    const first = await post({ messages: msgs });
+    expect(first.status).toBe(200);
+    expect(first.headers.get('x-routed-via')).toBe('groq/openai/gpt-oss-120b');
+    expect(first.headers.get('x-fallback-trail')).toBe('gemini/gemini-3.8-flash=billing');
+    // 같은 제공사의 다른 Gemini 모델은 시도하지 않습니다.
+    expect(calls.map((c) => c.provider)).toEqual(['gemini', 'groq']);
+
+    // 다음 요청에서는 쉬고 있는 Gemini보다 Groq를 먼저 씁니다.
+    calls.length = 0;
+    const second = await post({ messages: msgs });
+    expect(second.headers.get('x-fallback-attempts')).toBeNull();
+    expect(calls[0].provider).toBe('groq');
+  });
+
   it('400은 요청 문제이므로 auto에서도 바로 돌려준다', async () => {
     const { post, calls } = await start(BOTH, () => ({ status: 400, body: { error: { message: 'bad' } } }));
     const res = await post({ messages: msgs });
@@ -166,11 +186,11 @@ describe('POST /v1/chat/completions', () => {
     const res = await post({ messages: msgs, stream: true });
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/event-stream');
-    expect(res.headers.get('x-routed-via')).toBe('groq/llama-3.3-70b-versatile');
+    expect(res.headers.get('x-routed-via')).toBe('groq/openai/gpt-oss-120b');
     expect(res.headers.get('x-fallback-attempts')).toBe('1');
     const text = await res.text();
     expect(text).toContain('"content":"안녕"');
-    expect(text).toContain('"model":"groq/llama-3.3-70b-versatile"');
+    expect(text).toContain('"model":"groq/openai/gpt-oss-120b"');
     expect(text.trim().endsWith('data: [DONE]')).toBe(true);
   });
 
@@ -192,7 +212,7 @@ describe('GET /v1/models, /api/status', () => {
     const models = await (await fetch(`${base}/v1/models`)).json();
     const ids: string[] = models.data.map((m: { id: string }) => m.id);
     expect(ids).toContain('auto');
-    expect(ids).toContain('groq/llama-3.3-70b-versatile');
+    expect(ids).toContain('groq/openai/gpt-oss-120b');
     expect(ids.some((id) => id.startsWith('gemini/'))).toBe(false);
     const statusText = await (await fetch(`${base}/api/status`)).text();
     expect(statusText).not.toContain('gk-secret');

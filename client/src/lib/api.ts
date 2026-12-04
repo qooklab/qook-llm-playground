@@ -166,6 +166,7 @@ export async function streamChat(
 export const ERROR_CLASS_LABEL: Record<string, string> = {
   rate_limit: '한도 초과',
   auth: '키 오류',
+  billing: '결제 필요',
   server: '제공사 장애',
   timeout: '시간 초과',
   network: '연결 실패',

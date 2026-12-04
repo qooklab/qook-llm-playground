@@ -33,9 +33,9 @@ export interface AttemptRecord {
 /** 실제로 응답한 제공사·모델과 전환 여부 */
 export interface RoutedVia {
   provider: ProviderId;
-  /** 제공사 쪽 모델 ID (예: llama-3.3-70b-versatile) */
+  /** 제공사 쪽 모델 ID (예: openai/gpt-oss-120b) */
   model: string;
-  /** 우리 API의 공개 모델 ID (예: groq/llama-3.3-70b-versatile) */
+  /** 우리 API의 공개 모델 ID (예: groq/openai/gpt-oss-120b) */
   publicId: string;
   /** 요청이 auto였는지 */
   auto: boolean;
