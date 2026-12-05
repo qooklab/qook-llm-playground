@@ -4,6 +4,7 @@
 
 import { findModel, modelDisplayName, type ProviderId } from '@qook/shared';
 import { ERROR_CLASS_LABEL, type RouteInfo } from '../lib/api';
+import { QuotaLine } from './QuotaLine';
 
 const LINE_COLOR: Record<ProviderId, string> = {
   gemini: 'var(--gemini)',
@@ -30,9 +31,18 @@ function Station({ provider, publicId, failed, note }: { provider: ProviderId; p
 }
 
 export function RouteBadge({ route, elapsedMs }: { route: RouteInfo; elapsedMs?: number }) {
+  return (
+    <div className="mt-3">
+      <RouteLine route={route} elapsedMs={elapsedMs} />
+      <QuotaLine provider={route.provider} quota={route.quota} />
+    </div>
+  );
+}
+
+function RouteLine({ route, elapsedMs }: { route: RouteInfo; elapsedMs?: number }) {
   const switched = route.failed.length > 0;
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-snug" aria-label="응답한 모델 정보">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-snug" aria-label="응답한 모델 정보">
       {route.failed.map((f, i) => (
         <span key={`${f.publicId}-${i}`} className="inline-flex items-center gap-2">
           <Station provider={f.provider} publicId={f.publicId} failed note={ERROR_CLASS_LABEL[f.errorClass] ?? f.errorClass} />

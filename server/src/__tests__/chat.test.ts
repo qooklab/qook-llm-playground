@@ -194,6 +194,47 @@ describe('POST /v1/chat/completions', () => {
     expect(text.trim().endsWith('data: [DONE]')).toBe(true);
   });
 
+  it('Groq가 보낸 남은 사용량 헤더를 응답 헤더와 _routed_via.quota로 전달한다', async () => {
+    const groqHeaders = {
+      'x-ratelimit-limit-requests': '1000',
+      'x-ratelimit-remaining-requests': '998',
+      'x-ratelimit-reset-requests': '2m52.8s',
+      'x-ratelimit-limit-tokens': '8000',
+      'x-ratelimit-remaining-tokens': '6501',
+      'x-ratelimit-reset-tokens': '11.2s',
+    };
+    const chunk = JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: null }] });
+    const { post } = await start({ groq: 'gk' }, (_p, m, stream) =>
+      stream ? { status: 200, sse: [chunk, '[DONE]'], headers: groqHeaders } : { ...completion('ok', m), headers: groqHeaders },
+    );
+
+    const res = await post({ messages: msgs });
+    expect(res.headers.get('x-quota-requests-remaining')).toBe('998');
+    expect(res.headers.get('x-quota-requests-limit')).toBe('1000');
+    expect(res.headers.get('x-quota-tokens-remaining')).toBe('6501');
+    expect(res.headers.get('x-quota-tokens-reset')).toBe('11.2s');
+    const body = (await res.json()) as ChatCompletionResponse;
+    expect(body._routed_via?.quota).toEqual({
+      requestsLimit: 1000,
+      requestsRemaining: 998,
+      requestsReset: '2m52.8s',
+      tokensLimit: 8000,
+      tokensRemaining: 6501,
+      tokensReset: '11.2s',
+    });
+
+    const streamed = await post({ messages: msgs, stream: true });
+    expect(streamed.headers.get('x-quota-requests-remaining')).toBe('998');
+    await streamed.text();
+  });
+
+  it('제공사가 사용량 헤더를 보내지 않으면(Gemini) 사용량 헤더를 붙이지 않는다', async () => {
+    const { post } = await start({ gemini: 'gm' }, (_p, m) => completion('ok', m));
+    const res = await post({ messages: msgs });
+    expect(res.headers.get('x-quota-requests-remaining')).toBeNull();
+    expect(((await res.json()) as ChatCompletionResponse)._routed_via?.quota).toBeUndefined();
+  });
+
   it('잘못된 요청 본문은 400', async () => {
     const { post } = await start(BOTH, () => completion('x', 'x'));
     expect((await post({ messages: [] })).status).toBe(400);

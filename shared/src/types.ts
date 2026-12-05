@@ -30,6 +30,21 @@ export interface AttemptRecord {
   message: string;
 }
 
+/**
+ * 제공사가 응답 헤더로 알려 준 남은 사용량입니다 (Groq: x-ratelimit-* 헤더).
+ * Groq 문서 기준으로 requests는 하루 요청 수, tokens는 1분당 토큰 수입니다.
+ * 제공사가 알려 주지 않으면(Gemini) 비어 있습니다.
+ */
+export interface QuotaInfo {
+  requestsLimit?: number;
+  requestsRemaining?: number;
+  /** 다시 채워질 때까지 남은 시간 (예: '1m26.4s') */
+  requestsReset?: string;
+  tokensLimit?: number;
+  tokensRemaining?: number;
+  tokensReset?: string;
+}
+
 /** 실제로 응답한 제공사·모델과 전환 여부 */
 export interface RoutedVia {
   provider: ProviderId;
@@ -43,6 +58,8 @@ export interface RoutedVia {
   fallback: boolean;
   /** 앞서 실패한 시도들 */
   attempts: AttemptRecord[];
+  /** 응답한 모델의 남은 사용량 (제공사가 알려 줄 때만) */
+  quota?: QuotaInfo;
 }
 
 export interface ChatCompletionResponse {

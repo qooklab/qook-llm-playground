@@ -2,7 +2,7 @@
 // freellmapi의 PlaygroundPage(streamChat, readChatStream)처럼 X-Routed-Via와
 // X-Fallback-* 헤더를 읽어 "누가 답했고, 전환했는지"를 화면에 넘깁니다.
 
-import { findModel, type AttemptRecord, type ChatMessage, type ProviderId, type StatusResponse } from '@qook/shared';
+import { findModel, type AttemptRecord, type ChatMessage, type ProviderId, type QuotaInfo, type StatusResponse } from '@qook/shared';
 
 const TOKEN_KEY = 'qook.appToken';
 
@@ -39,6 +39,24 @@ export interface RouteInfo {
   auto: boolean;
   /** 앞서 실패한 시도: 'gemini/gemini-3.8-flash=rate_limit' 형태를 풀어 둔 것 */
   failed: Array<{ publicId: string; provider: ProviderId; errorClass: string }>;
+  /** 응답한 모델의 남은 사용량. 제공사가 알려 주지 않으면 없음 */
+  quota?: QuotaInfo;
+}
+
+function parseQuota(res: Response): QuotaInfo | undefined {
+  const num = (name: string) => {
+    const v = res.headers.get(name);
+    return v === null ? undefined : Number(v);
+  };
+  const quota: QuotaInfo = {
+    requestsLimit: num('x-quota-requests-limit'),
+    requestsRemaining: num('x-quota-requests-remaining'),
+    requestsReset: res.headers.get('x-quota-requests-reset') ?? undefined,
+    tokensLimit: num('x-quota-tokens-limit'),
+    tokensRemaining: num('x-quota-tokens-remaining'),
+    tokensReset: res.headers.get('x-quota-tokens-reset') ?? undefined,
+  };
+  return Object.values(quota).some((v) => v !== undefined) ? quota : undefined;
 }
 
 function parseRoute(res: Response): RouteInfo | null {
@@ -65,6 +83,7 @@ function parseRoute(res: Response): RouteInfo | null {
     model: model?.upstreamId ?? via.split('/').slice(1).join('/'),
     auto: res.headers.get('x-routing-mode') === 'auto',
     failed,
+    quota: parseQuota(res),
   };
 }
 

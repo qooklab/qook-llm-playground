@@ -2,7 +2,7 @@
 // 구조는 freellmapi의 OpenAICompatProvider(server/src/providers/openai-compat.ts)와
 // BaseProvider(server/src/providers/base.ts)를 참고해 필요한 부분만 새로 작성했습니다.
 
-import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage, ProviderId } from '@qook/shared';
+import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage, ProviderId, QuotaInfo } from '@qook/shared';
 import { parseRetryAfterMs } from '../lib/freellmapi-adapted.js';
 import { ProviderError } from './errors.js';
 
@@ -17,9 +17,32 @@ export interface CallOptions {
 
 export interface ProviderAdapter {
   id: ProviderId;
-  chat(model: string, messages: ChatMessage[], opts: CallOptions): Promise<ChatCompletionResponse>;
+  chat(model: string, messages: ChatMessage[], opts: CallOptions): Promise<{ response: ChatCompletionResponse; quota?: QuotaInfo }>;
   /** 첫 조각을 받은 뒤에 돌려줍니다. 첫 조각 전의 실패는 여기서 던집니다. */
-  stream(model: string, messages: ChatMessage[], opts: CallOptions): Promise<AsyncGenerator<ChatCompletionChunk>>;
+  stream(model: string, messages: ChatMessage[], opts: CallOptions): Promise<{ chunks: AsyncGenerator<ChatCompletionChunk>; quota?: QuotaInfo }>;
+}
+
+/**
+ * 응답 헤더에서 남은 사용량을 읽습니다. Groq는 x-ratelimit-* 헤더를 보냅니다
+ * (https://console.groq.com/docs/rate-limits). 헤더가 하나도 없으면 undefined.
+ */
+export function readQuota(headers: Headers): QuotaInfo | undefined {
+  const num = (name: string) => {
+    const v = headers.get(name);
+    if (v === null || v.trim() === '') return undefined;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  };
+  const str = (name: string) => headers.get(name) ?? undefined;
+  const quota: QuotaInfo = {
+    requestsLimit: num('x-ratelimit-limit-requests'),
+    requestsRemaining: num('x-ratelimit-remaining-requests'),
+    requestsReset: str('x-ratelimit-reset-requests'),
+    tokensLimit: num('x-ratelimit-limit-tokens'),
+    tokensRemaining: num('x-ratelimit-remaining-tokens'),
+    tokensReset: str('x-ratelimit-reset-tokens'),
+  };
+  return Object.values(quota).some((v) => v !== undefined) ? quota : undefined;
 }
 
 interface Settings {
@@ -117,7 +140,7 @@ export class OpenAICompatProvider implements ProviderAdapter {
     return { controller, clear, reset };
   }
 
-  async chat(model: string, messages: ChatMessage[], opts: CallOptions): Promise<ChatCompletionResponse> {
+  async chat(model: string, messages: ChatMessage[], opts: CallOptions): Promise<{ response: ChatCompletionResponse; quota?: QuotaInfo }> {
     const { controller, clear } = this.controller(opts.signal);
     try {
       const res = await this.send(model, this.body(model, messages, opts, false), controller);
@@ -131,13 +154,17 @@ export class OpenAICompatProvider implements ProviderAdapter {
       if (typeof content !== 'string' || content.length === 0) {
         throw new ProviderError(`${this.s.name}가 빈 응답을 보냈습니다`, this.id, model, undefined, undefined, 'empty');
       }
-      return data;
+      return { response: data, quota: readQuota(res.headers) };
     } finally {
       clear();
     }
   }
 
-  async stream(model: string, messages: ChatMessage[], opts: CallOptions): Promise<AsyncGenerator<ChatCompletionChunk>> {
+  async stream(
+    model: string,
+    messages: ChatMessage[],
+    opts: CallOptions,
+  ): Promise<{ chunks: AsyncGenerator<ChatCompletionChunk>; quota?: QuotaInfo }> {
     const { controller, clear, reset } = this.controller(opts.signal);
     let res: Response;
     try {
@@ -186,7 +213,7 @@ export class OpenAICompatProvider implements ProviderAdapter {
         controller.abort();
       }
     }
-    return rest();
+    return { chunks: rest(), quota: readQuota(res.headers) };
 
     async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<ChatCompletionChunk> {
       const reader = body.getReader();

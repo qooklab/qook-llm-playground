@@ -33,6 +33,21 @@ export function errorBody(message: string, type: string, code?: string, extra?: 
 function setRoutingHeaders(res: Response, routed: RoutedVia): void {
   res.setHeader('X-Routed-Via', safeHeaderValue(routed.publicId));
   res.setHeader('X-Routing-Mode', routed.auto ? 'auto' : 'fixed');
+  // 제공사가 알려 준 남은 사용량을 그대로 전달합니다 (Groq만 해당, Gemini는 알려 주지 않음).
+  const q = routed.quota;
+  if (q) {
+    const pairs: Array<[string, number | string | undefined]> = [
+      ['X-Quota-Requests-Limit', q.requestsLimit],
+      ['X-Quota-Requests-Remaining', q.requestsRemaining],
+      ['X-Quota-Requests-Reset', q.requestsReset],
+      ['X-Quota-Tokens-Limit', q.tokensLimit],
+      ['X-Quota-Tokens-Remaining', q.tokensRemaining],
+      ['X-Quota-Tokens-Reset', q.tokensReset],
+    ];
+    for (const [name, value] of pairs) {
+      if (value !== undefined) res.setHeader(name, safeHeaderValue(String(value)));
+    }
+  }
   if (routed.attempts.length > 0) {
     res.setHeader('X-Fallback-Attempts', String(routed.attempts.length));
     const trail = routed.attempts.map((a) => `${a.provider}/${a.model}=${a.errorClass}`).join('; ');
@@ -84,15 +99,18 @@ export function chatRouter(registry: ProviderRegistry, cooldowns: CooldownTracke
         const { value, routed } = await runWithFallback(plan, registry, cooldowns, (p, m) =>
           p.chat(m.upstreamId, body.messages, opts),
         );
+        if (value.quota) routed.quota = value.quota;
         setRoutingHeaders(res, routed);
-        const out: ChatCompletionResponse = { ...value, model: routed.publicId, _routed_via: routed };
+        const out: ChatCompletionResponse = { ...value.response, model: routed.publicId, _routed_via: routed };
         res.json(out);
         return;
       }
 
-      const { value: chunks, routed } = await runWithFallback(plan, registry, cooldowns, (p, m) =>
+      const { value: opened, routed } = await runWithFallback(plan, registry, cooldowns, (p, m) =>
         p.stream(m.upstreamId, body.messages, opts),
       );
+      const chunks = opened.chunks;
+      if (opened.quota) routed.quota = opened.quota;
       setRoutingHeaders(res, routed);
       res.status(200);
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
