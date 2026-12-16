@@ -52,7 +52,8 @@ export async function runWithFallback<T>(
   plan: RoutePlan,
   registry: ProviderRegistry,
   cooldowns: CooldownTracker,
-  call: (provider: ProviderAdapter, model: ModelInfo) => Promise<T>,
+  /** hasNext: 이 후보가 실패했을 때 넘어갈 다른 제공사가 남아 있는지 */
+  call: (provider: ProviderAdapter, model: ModelInfo, ctx: { hasNext: boolean }) => Promise<T>,
   now: () => number = Date.now,
 ): Promise<FallbackResult<T>> {
   const started = now();
@@ -60,7 +61,7 @@ export async function runWithFallback<T>(
   const skippedProviders = new Set<ProviderId>();
   let lastError: unknown;
 
-  for (const model of plan.candidates) {
+  for (const [index, model] of plan.candidates.entries()) {
     if (skippedProviders.has(model.provider)) continue;
     if (attempts.length > 0 && now() - started > FALLBACK_TIME_BUDGET_MS) break;
 
@@ -68,7 +69,12 @@ export async function runWithFallback<T>(
     if (!provider) continue;
 
     try {
-      const value = await call(provider, model);
+      const hasNext =
+        plan.auto &&
+        plan.candidates
+          .slice(index + 1)
+          .some((c) => c.provider !== model.provider && !skippedProviders.has(c.provider) && registry.has(c.provider));
+      const value = await call(provider, model, { hasNext });
       return {
         value,
         routed: {

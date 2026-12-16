@@ -10,6 +10,8 @@ import { FallbackExhaustedError, runWithFallback } from '../fallback.js';
 import { safeHeaderValue } from '../lib/freellmapi-adapted.js';
 import type { ProviderRegistry } from '../providers/index.js';
 import { planRoute, RouteError, type CooldownTracker } from '../router.js';
+import type { UsageTracker } from '../usage.js';
+import { findModel } from '@qook/shared';
 
 const chatSchema = z.object({
   model: z.string().trim().min(1).optional(),
@@ -71,8 +73,21 @@ function sendFailure(res: Response, err: unknown): void {
   res.status(500).json(errorBody('서버 내부 오류가 발생했습니다.', 'server_error'));
 }
 
-export function chatRouter(registry: ProviderRegistry, cooldowns: CooldownTracker): Router {
+export function chatRouter(
+  registry: ProviderRegistry,
+  cooldowns: CooldownTracker,
+  usage?: UsageTracker,
+  settings: { firstTokenTimeoutMs?: number } = {},
+): Router {
   const router = Router();
+
+  /** 성공한 요청과 그 앞에 실패한 시도를 사용량 기록에 남깁니다. */
+  const recordRouted = (routed: RoutedVia) => {
+    if (!usage) return;
+    for (const a of routed.attempts) usage.recordFailure(a.provider);
+    const model = findModel(routed.publicId);
+    if (model) usage.recordSuccess(model, routed.quota);
+  };
 
   router.post('/chat/completions', async (req: Request, res: Response) => {
     const parsed = chatSchema.safeParse(req.body);
@@ -100,17 +115,21 @@ export function chatRouter(registry: ProviderRegistry, cooldowns: CooldownTracke
           p.chat(m.upstreamId, body.messages, opts),
         );
         if (value.quota) routed.quota = value.quota;
+        recordRouted(routed);
         setRoutingHeaders(res, routed);
         const out: ChatCompletionResponse = { ...value.response, model: routed.publicId, _routed_via: routed };
         res.json(out);
         return;
       }
 
-      const { value: opened, routed } = await runWithFallback(plan, registry, cooldowns, (p, m) =>
-        p.stream(m.upstreamId, body.messages, opts),
+      // 자동 모드에서 넘어갈 다른 제공사가 남아 있을 때만 첫 조각을 짧게 기다립니다.
+      // 직접 고른 모델이나 마지막 후보는 느려도 끝까지 기다립니다.
+      const { value: opened, routed } = await runWithFallback(plan, registry, cooldowns, (p, m, ctx) =>
+        p.stream(m.upstreamId, body.messages, { ...opts, firstTokenTimeoutMs: ctx.hasNext ? settings.firstTokenTimeoutMs : undefined }),
       );
       const chunks = opened.chunks;
       if (opened.quota) routed.quota = opened.quota;
+      recordRouted(routed);
       setRoutingHeaders(res, routed);
       res.status(200);
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -133,6 +152,7 @@ export function chatRouter(registry: ProviderRegistry, cooldowns: CooldownTracke
       res.end();
     } catch (err) {
       if (clientAbort.signal.aborted) return;
+      if (usage && err instanceof FallbackExhaustedError) for (const a of err.attempts) usage.recordFailure(a.provider);
       sendFailure(res, err);
     }
   });

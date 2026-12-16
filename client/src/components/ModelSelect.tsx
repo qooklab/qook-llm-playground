@@ -24,7 +24,7 @@ export function ModelSelect({ value, onChange, status, allowAuto = true, label, 
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
-        className="min-w-0 max-w-full rounded-md border border-line bg-surface px-2.5 py-1.5 text-[15px] text-ink disabled:opacity-60"
+        className="min-w-0 max-w-full border border-line bg-transparent px-2.5 py-1.5 text-[15px] text-ink disabled:opacity-60"
       >
         {allowAuto && <option value={AUTO_MODEL_ID}>자동 (실패하면 다른 제공사로 전환)</option>}
         {providers.map((p) => (

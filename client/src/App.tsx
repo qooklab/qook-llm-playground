@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { ChatPage } from './pages/ChatPage';
 import { ComparePage } from './pages/ComparePage';
+import { ModelsPage } from './pages/ModelsPage';
 import { fetchStatus, getAppToken, setAppToken, type Status } from './lib/api';
+import { providerColor } from './lib/providers';
 
-type Tab = 'chat' | 'compare';
+type Tab = 'chat' | 'compare' | 'models';
 
-const tabFromHash = (): Tab => (window.location.hash === '#/compare' ? 'compare' : 'chat');
+const HASH: Record<Tab, string> = { chat: '#/', compare: '#/compare', models: '#/models' };
+const tabFromHash = (): Tab => (window.location.hash === HASH.compare ? 'compare' : window.location.hash === HASH.models ? 'models' : 'chat');
 
 export function App() {
   const [tab, setTab] = useState<Tab>(tabFromHash);
@@ -26,26 +29,25 @@ export function App() {
   }, []);
 
   const go = (t: Tab) => {
-    window.location.hash = t === 'compare' ? '#/compare' : '#/';
+    window.location.hash = HASH[t];
     setTab(t);
   };
 
   return (
     <div className="flex min-h-dvh flex-col">
-      <header className="border-b border-line">
-        <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-          <a href="#/" onClick={() => go('chat')} className="flex items-center gap-2 font-bold">
-            <span aria-hidden className="flex">
-              <span className="size-3 rounded-full bg-gemini" />
-              <span className="-ml-1 size-3 rounded-full bg-groq" />
-            </span>
-            qook LLM 플레이그라운드
+      <header>
+        <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-8 gap-y-2 px-4 pb-2 pt-5">
+          <a href="#/" onClick={() => go('chat')} aria-label="qook LLM 플레이그라운드 홈" className="flex items-end leading-none">
+            <span className="text-[2rem] font-bold tracking-[-0.06em]">qook</span>
+            <span aria-hidden className="mb-[3px] ml-[3px] size-[6px] rounded-full bg-accent" />
+            <span className="ml-1.5 self-start pt-0.5 text-[0.65rem] font-semibold tracking-[0.1em]">LLM</span>
           </a>
-          <nav aria-label="화면" className="flex gap-1">
+          <nav aria-label="화면" className="flex gap-6">
             {(
               [
                 ['chat', '채팅'],
                 ['compare', '모델 비교'],
+                ['models', '모델 안내'],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -53,34 +55,39 @@ export function App() {
                 type="button"
                 onClick={() => go(id)}
                 aria-current={tab === id ? 'page' : undefined}
-                className={`rounded-md px-3 py-1 text-[15px] ${tab === id ? 'bg-ink font-semibold text-paper' : 'text-muted hover:text-ink'}`}
+                className={`relative py-2 text-[14px] ${tab === id ? 'font-semibold text-ink' : 'text-muted hover:text-accent'}`}
               >
                 {label}
+                {tab === id && <span aria-hidden className="absolute -bottom-0.5 left-0 size-1 rounded-full bg-accent" />}
               </button>
             ))}
           </nav>
-          <ul className="ml-auto flex flex-wrap gap-x-4 text-[13px]" aria-label="제공사 연결 상태">
-            {status?.providers.map((p) => (
-              <li key={p.id} className="flex items-center gap-1.5">
-                <span
-                  aria-hidden
-                  className="size-2.5 rounded-full border-2"
-                  style={{
-                    borderColor: p.id === 'groq' ? 'var(--groq)' : 'var(--gemini)',
-                    background: p.configured ? (p.id === 'groq' ? 'var(--groq)' : 'var(--gemini)') : 'transparent',
-                  }}
-                />
-                {p.configured ? (
-                  <span>{p.name} 연결됨</span>
-                ) : (
-                  <a href={p.keyUrl} target="_blank" rel="noreferrer" className="text-muted underline underline-offset-2">
-                    {p.name} 키 발급
-                  </a>
-                )}
-              </li>
-            ))}
-            {statusError && <li className="text-danger">{statusError}</li>}
-          </ul>
+          {/* 연결 상태는 한 줄로 줄이고, 자세한 내용은 모델 안내 화면에서 봅니다. */}
+          <button
+            type="button"
+            onClick={() => go('models')}
+            className="ml-auto flex items-center gap-2 text-[12px] text-muted hover:text-accent"
+            aria-label="서비스 연결 상태, 모델 안내 열기"
+          >
+            {status && (
+              <>
+                <span aria-hidden className="flex gap-1">
+                  {status.providers.map((p) => (
+                    <span
+                      key={p.id}
+                      className="size-2 rounded-full border"
+                      style={{ borderColor: providerColor(p.id), background: p.configured ? providerColor(p.id) : 'transparent' }}
+                    />
+                  ))}
+                </span>
+                <span>
+                  서비스 {status.providers.filter((p) => p.configured).length}곳 연결됨
+                  {status.providers.some((p) => !p.configured) && `, ${status.providers.filter((p) => !p.configured).length}곳 키 없음`}
+                </span>
+              </>
+            )}
+            {statusError && <span className="text-danger">{statusError}</span>}
+          </button>
         </div>
         {status?.authRequired && (
           <div className="mx-auto flex w-full max-w-[1200px] items-center gap-2 px-4 pb-3 text-[14px]">
@@ -96,13 +103,13 @@ export function App() {
                 setAppToken(e.target.value.trim());
               }}
               placeholder="서버의 APP_TOKEN"
-              className="w-56 rounded-md border border-line bg-surface px-2 py-1"
+              className="w-56 border-0 border-b border-control bg-transparent px-0 py-1 focus:border-ink"
             />
           </div>
         )}
       </header>
 
-      {tab === 'chat' ? <ChatPage status={status} /> : <ComparePage status={status} />}
+      {tab === 'chat' ? <ChatPage status={status} /> : tab === 'compare' ? <ComparePage status={status} /> : <ModelsPage status={status} />}
     </div>
   );
 }

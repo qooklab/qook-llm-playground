@@ -1,10 +1,16 @@
 # qook LLM 플레이그라운드
 
-무료 플랜이 있는 LLM 제공사 두 곳(Groq, Google Gemini)을 OpenAI 호환 API `/v1/chat/completions` 하나로 묶은 개인용·수업용 웹 앱입니다.
+무료로 쓸 수 있는 LLM 제공사 네 곳(Groq, Google Gemini, Cohere, OpenRouter)을 OpenAI 호환 API `/v1/chat/completions` 하나로 묶은 개인용·수업용 웹 앱입니다.
 
-- **통합 API**: 두 제공사를 같은 요청 형식으로 호출합니다. 키는 하나만 있어도 됩니다.
-- **한국어 채팅**: 모델을 직접 고르거나 `자동`을 고릅니다. 자동이면 한 제공사가 잠시 실패할 때 다른 제공사로 넘어가고, 답변 아래에 실제로 답한 제공사·모델과 전환 여부를 보여 줍니다.
-- **모델 비교**: 같은 질문을 두 모델에 보내 답을 나란히 봅니다. 고른 모델은 바뀌지 않고, 한쪽이 실패하면 그쪽에만 오류와 재시도 버튼이 나옵니다. 첫 실습 예제로 가상의 회의록에서 담당자·할 일·기한을 뽑는 프롬프트가 들어 있습니다.
+- **통합 API**: 제공사 네 곳을 같은 요청 형식으로 호출합니다. 키는 하나만 있어도 됩니다.
+- **한국어 채팅**: 모델을 직접 고르거나 `자동`을 고릅니다. 자동이면 한 서비스가 실패하거나 답이 늦을 때 다른 서비스로 넘어가고, 답변 아래에 실제로 답한 서비스·모델과 전환 여부, 남은 사용량을 보여 줍니다.
+- **역할·말투 지정**: "쉬운 설명", "영어 선생님"처럼 대화마다 AI의 역할을 정해 둘 수 있습니다.
+- **다시 묻기와 복사**: 마지막 질문을 같은 모델이나 다른 모델로 다시 물을 수 있고, 답변과 코드 블록마다 복사 버튼이 있습니다.
+- **대화 기록**: 채팅은 브라우저에 자동으로 저장됩니다. 넓은 화면에서는 왼쪽 목록에서, 휴대폰에서는 "지난 대화" 버튼으로 열고, 검색하거나 이름을 바꿀 수 있습니다. 서버에는 저장하지 않으며 최근 50개까지 보관합니다.
+- **모델 비교**: 같은 질문을 두 모델에 보내 답을 나란히 봅니다. 고른 모델은 바뀌지 않고, 한쪽이 실패하면 그쪽에만 오류와 재시도 버튼이 나옵니다. 답이 끝나면 걸린 시간과 글자 수를 나란히 보여 주고, 어느 답이 나은지와 이유를 적어 함께 저장할 수 있습니다(최근 30개).
+- **실습 예제 5개**: 회의록에서 할 일 뽑기, 긴 공지 요약, 메모를 정중한 메일로, 뉘앙스 번역, 조건 추론. 모두 가상의 내용이고 예제마다 살펴볼 점이 적혀 있습니다. [`client/src/examples/`](client/src/examples/index.ts)에서 고치거나 추가합니다.
+- **모델 안내**: 서비스와 모델 설명, 무료 한도, 지금 남은 사용량을 한 화면에서 봅니다. 우리 모델 목록이 각 서비스의 현재 목록에 아직 있는지도 점검해 사라진 모델을 표시합니다.
+- **휴대폰 홈 화면 앱**: 브라우저 메뉴에서 홈 화면에 추가하면 주소창 없이 앱처럼 열립니다.
 
 [tashfeenahmed/freellmapi](https://github.com/tashfeenahmed/freellmapi)(MIT)의 요청 처리 구조를 참고해 작게 다시 만들었습니다. 자세한 내용은 아래 [원본에서 참고한 부분](#원본에서-참고한-부분)에 있습니다.
 
@@ -47,9 +53,14 @@ npm start
 |---|---|---|---|
 | Groq | https://console.groq.com/keys | https://console.groq.com/settings/limits | `GROQ_API_KEY` |
 | Google Gemini | https://aistudio.google.com/apikey | https://aistudio.google.com/rate-limit | `GEMINI_API_KEY` |
+| Cohere | https://dashboard.cohere.com/api-keys | https://docs.cohere.com/docs/rate-limits | `COHERE_API_KEY` |
+| OpenRouter | https://openrouter.ai/settings/keys | https://openrouter.ai/docs/api-reference/limits | `OPENROUTER_API_KEY` |
 
-- 둘 다 신용카드 없이 무료 플랜으로 시작할 수 있습니다.
-- 무료 한도(분당·일일 요청 수, 토큰 수)는 계정과 모델마다 다르고, 두 제공사 모두 공식 문서에 무료 플랜 표를 싣지 않습니다. 위의 "내 한도 확인" 페이지에서 직접 확인하세요.
+- 네 곳 모두 신용카드 없이 시작할 수 있습니다. 키는 하나만 있어도 되고, 많을수록 자동 모드에서 넘어갈 곳이 늘어납니다.
+- Cohere는 체험(trial) 키로 한 달 1,000회, 분당 20회까지 쓸 수 있습니다(2026-12-17 문서 기준).
+- OpenRouter는 이름이 `:free`로 끝나는 모델만 무료이고, 분당 20회, 하루 50회까지입니다(2026-12-17 문서 기준). 무료 모델 목록은 자주 바뀝니다.
+- Groq 무료 한도는 예고 없이 바뀝니다. 2026-12-06에는 하루 1,000회였고 2026-12-17에는 하루 100회였습니다. 답변 아래의 남은 사용량 표시로 확인하세요.
+- 무료 한도(분당·일일 요청 수, 토큰 수)는 계정과 모델마다 다르고, 두 제공사 모두 공식 문서에 무료 플랜 표를 싣지 않습니다(Groq, Gemini). 위의 "내 한도 확인" 페이지에서 직접 확인하세요.
 - Gemini 무료 한도는 키가 아니라 Google Cloud 프로젝트 단위로 적용되고, 일일 한도는 태평양 시간 자정에 초기화됩니다.
 - Gemini 프로젝트에 결제 계정을 연결하면 무료 한도 안의 사용량도 과금될 수 있습니다. 무료로만 쓰려면 결제를 연결하지 마세요.
 
@@ -61,7 +72,7 @@ npm start
 2. 대시보드에서 **New → Blueprint**를 누릅니다.
 3. 이 저장소(`qook-llm-playground`) 옆의 **Connect**를 누릅니다. 저장소가 안 보이면 GitHub 권한 설정에서 이 저장소에 접근을 허용하세요.
 4. 이름을 정하고 브랜치는 `main`을 고릅니다.
-5. API 키 입력 칸이 나오면 `GROQ_API_KEY`와 `GEMINI_API_KEY`를 넣습니다. 하나만 넣어도 됩니다. **이 칸은 처음 만들 때만 나옵니다.** 나중에 키를 바꾸려면 서비스의 **Environment** 탭에서 바꾸세요.
+5. API 키 입력 칸이 나오면 가지고 있는 키(`GROQ_API_KEY`, `GEMINI_API_KEY`, `COHERE_API_KEY`, `OPENROUTER_API_KEY`)를 넣습니다. 하나만 넣어도 되고, 없는 키는 비워 두세요. **이 칸은 처음 만들 때만 나옵니다.** 나중에 키를 바꾸려면 서비스의 **Environment** 탭에서 바꾸세요.
 6. **Deploy Blueprint**를 누르고 몇 분 기다립니다.
 7. 배포가 끝나면 서비스의 **Environment** 탭에서 `APP_TOKEN` 값을 복사해 둡니다. Render가 무작위로 만든 접속 토큰입니다.
 8. 휴대폰에서 서비스 주소(`https://<이름>.onrender.com`)를 열고, 화면 위쪽 **접속 토큰** 칸에 `APP_TOKEN` 값을 붙여 넣습니다. 한 번 넣으면 그 휴대폰 브라우저가 기억합니다.
@@ -85,8 +96,13 @@ npm start
 | `groq/openai/gpt-oss-120b` | 2 |
 | `gemini/gemini-3.5-flash-lite` | 3 |
 | `groq/openai/gpt-oss-20b` | 4 |
+| `cohere/command-a-plus-05-2026` | 5 |
+| `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` | 6 |
 | `gemini/gemini-3.6-flash` | (직접 선택만) |
 | `groq/qwen/qwen3.8-27b` | (직접 선택만, 미리보기 모델) |
+| `cohere/command-a-03-2025` | (직접 선택만) |
+| `openrouter/z-ai/glm-5.3:free` | (직접 선택만) |
+| `openrouter/google/gemma-4-31b-it:free` | (직접 선택만, 혼잡할 때 자주 막힘) |
 
 Gemini는 무료 등급이 있는 안정판 모델만 넣었습니다. Groq의 Llama 모델은 문서에 프로덕션으로 나오지만 일반 무료 계정에서는 쓸 수 없어(호출하면 404) 뺐습니다. 미리보기 모델인 Qwen은 예고 없이 사라질 수 있어 자동 모드에는 넣지 않고 직접 선택만 할 수 있게 했습니다.
 
@@ -132,6 +148,8 @@ X-Fallback-Trail: gemini/gemini-3.8-flash=rate_limit
 
 - `"stream": true`를 보내면 SSE로 받습니다. 라우팅 정보는 응답 헤더에 있습니다.
 - `GET /v1/models`는 키가 설정된 제공사의 모델 목록을 돌려줍니다.
+- `GET /api/usage/check`는 우리 모델 목록이 각 제공사의 현재 모델 목록에 있는지 점검한 결과를 돌려줍니다.
+- `GET /api/usage`는 제공사별 사용량(보낸 요청 수, 남은 한도)을 돌려줍니다. `APP_TOKEN`이 설정되어 있으면 토큰이 필요합니다.
 - OpenAI SDK에서는 `base_url`을 `http://127.0.0.1:3001/v1`로 바꾸면 됩니다. `APP_TOKEN`을 쓰지 않으면 `api_key`에는 아무 값이나 넣어도 됩니다.
 
 ### 실패했을 때 무엇을 하나요?
@@ -139,6 +157,7 @@ X-Fallback-Trail: gemini/gemini-3.8-flash=rate_limit
 | 상황 | 자동 모드 | 직접 선택(비교 모드 포함) |
 |---|---|---|
 | 429 한도 초과, 404 모델 없음 | 그 모델만 건너뛰고 다음 후보로 넘어감 | 오류를 그대로 돌려줌 |
+| 답이 12초 안에 시작되지 않음(넘어갈 다른 제공사가 있을 때만) | 그 제공사를 빼고 다른 제공사로 넘어감 | 느려도 끝까지 기다림 |
 | 401·403 또는 키 오류(400 "API key not valid"), 5xx, 시간 초과, 연결 실패 | 그 제공사를 이번 요청에서 통째로 빼고 다른 제공사로 넘어감 | 오류를 그대로 돌려줌 |
 | 400 요청 형식 오류 | 넘어가도 같은 결과라 바로 돌려줌 | 오류를 그대로 돌려줌 |
 
@@ -150,10 +169,15 @@ X-Fallback-Trail: gemini/gemini-3.8-flash=rate_limit
 |---|---|---|
 | `GROQ_API_KEY` | (없음) | Groq API 키 |
 | `GEMINI_API_KEY` | (없음) | Gemini API 키 |
+| `COHERE_API_KEY` | (없음) | Cohere API 키 |
+| `OPENROUTER_API_KEY` | (없음) | OpenRouter API 키 |
 | `API_PORT` | `3001` | API 서버 포트. 호스팅 환경이 정하는 `PORT`와 섞이지 않도록 이름을 따로 씁니다. |
 | `HOST` | `127.0.0.1` | 내 컴퓨터에서만 접속할 수 있게 묶습니다. 다른 기기에서 접속하려면 `0.0.0.0`으로 바꾸고 `APP_TOKEN`도 설정하세요. `APP_TOKEN` 없이 바꾸면 서버가 켜지지 않습니다. |
 | `APP_TOKEN` | (없음) | 값을 넣으면 `/v1`에 `Authorization: Bearer <값>`이 필요합니다. 웹 화면에는 토큰 입력 칸이 나타납니다. |
+| `FIRST_TOKEN_TIMEOUT_MS` | `12000` | 자동 모드에서 답이 이 시간 안에 시작되지 않으면 다음 제공사로 넘어갑니다. |
 | `UPSTREAM_TIMEOUT_MS` | `30000` | 제공사 요청 하나의 제한 시간 |
+
+이번 달에 보낸 요청 수는 `data/usage.json`에 저장해서 서버를 다시 켜도 이어서 셉니다. Cohere처럼 남은 횟수를 알려 주지 않는 곳의 월 한도를 어림하는 데 씁니다. 이 파일은 git에 올라가지 않고, Render 무료 플랜처럼 파일이 지워지는 환경에서는 다시 0부터 셉니다.
 
 API 키는 서버 환경변수로만 읽습니다. 웹 화면이나 `/api/status` 응답에는 키 값이 실리지 않습니다.
 
@@ -169,11 +193,17 @@ server/   Express API
   src/fallback.ts              호출·전환 루프와 시도 기록
   src/providers/openai-compat.ts  OpenAI 호환 어댑터(Groq, Gemini 공용)
   src/providers/errors.ts      오류 분류와 쿨다운 길이
+  src/usage.ts                 사용량 기록(보낸 요청 수, 남은 한도)
+  src/routes/usage.ts          GET /api/usage, GET /api/usage/check
   src/lib/freellmapi-adapted.ts   원본에서 가져온 함수(저작권 고지 포함)
 client/   웹 화면
   src/pages/ChatPage.tsx       채팅
-  src/pages/ComparePage.tsx    모델 비교
-  src/examples/meeting.ts      회의록 실습 예제
+  src/pages/ComparePage.tsx    모델 비교와 평가
+  src/pages/ModelsPage.tsx     모델 안내와 남은 사용량
+  src/examples/                실습 예제
+  src/lib/history.ts           대화 기록(브라우저 저장)
+  src/lib/comparisons.ts       비교 결과(브라우저 저장)
+  public/                      홈 화면 앱 아이콘과 매니페스트
 ```
 
 테스트(제공사 대신 가짜 fetch로 전환 규칙을 확인)는 `npm test`로 돌립니다.

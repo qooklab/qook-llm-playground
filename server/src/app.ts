@@ -8,17 +8,22 @@ import type { FetchLike } from './providers/openai-compat.js';
 import { CooldownTracker } from './router.js';
 import { chatRouter, errorBody } from './routes/chat.js';
 import { modelsRouter, statusRouter } from './routes/models.js';
+import { usageRouter } from './routes/usage.js';
+import { UsageTracker } from './usage.js';
 
 export interface AppDeps {
   fetch?: FetchLike;
   /** 빌드된 웹 화면(client/dist) 위치. 있으면 같은 서버에서 제공합니다. */
   clientDist?: string;
+  /** 이번 달 요청 수를 저장할 파일 */
+  usageFile?: string;
 }
 
 export interface AppHandle {
   app: express.Express;
   registry: ProviderRegistry;
   cooldowns: CooldownTracker;
+  usage: UsageTracker;
 }
 
 function tokenMatches(given: string, expected: string): boolean {
@@ -30,6 +35,7 @@ function tokenMatches(given: string, expected: string): boolean {
 export function createApp(config: AppConfig, deps: AppDeps = {}): AppHandle {
   const registry = createRegistry(config, deps.fetch);
   const cooldowns = new CooldownTracker();
+  const usage = new UsageTracker(Date.now, deps.usageFile);
   const app = express();
 
   app.disable('x-powered-by');
@@ -44,7 +50,9 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): AppHandle {
     res.status(401).json(errorBody('APP_TOKEN이 필요합니다. Authorization: Bearer <토큰> 헤더를 보내세요.', 'authentication_error', 'invalid_app_token'));
   };
 
-  app.use('/v1', requireToken, chatRouter(registry, cooldowns), modelsRouter(registry));
+  app.use('/v1', requireToken, chatRouter(registry, cooldowns, usage, { firstTokenTimeoutMs: config.firstTokenTimeoutMs }), modelsRouter(registry));
+  // 사용량은 내 계정 정보이므로 토큰이 있어야 볼 수 있습니다.
+  app.use('/api/usage', requireToken, usageRouter(config, registry, usage, deps.fetch));
   app.use('/api', statusRouter(registry, Boolean(config.appToken)));
 
   app.use('/v1', (_req, res) => {
@@ -69,5 +77,5 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): AppHandle {
     res.status(500).json(errorBody('서버 내부 오류가 발생했습니다.', 'server_error'));
   });
 
-  return { app, registry, cooldowns };
+  return { app, registry, cooldowns, usage };
 }

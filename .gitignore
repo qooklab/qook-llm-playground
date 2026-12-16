@@ -6,5 +6,8 @@ dist/
 .DS_Store
 coverage/
 
+# 이번 달 요청 수 기록 (서버가 만듭니다)
+/data/
+
 # Personal Claude Code settings
 .claude/settings.local.json

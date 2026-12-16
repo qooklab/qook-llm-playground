@@ -1,10 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { AUTO_MODEL_ID, type AttemptRecord, type ChatMessage } from '@qook/shared';
+import { AUTO_MODEL_ID, findModel, MODELS, PROVIDERS, type AttemptRecord, type ChatMessage } from '@qook/shared';
 import { Answer } from '../components/Answer';
+import { CopyButton } from '../components/CopyButton';
 import { ErrorPanel } from '../components/ErrorPanel';
+import { HistoryList } from '../components/HistoryList';
 import { ModelSelect } from '../components/ModelSelect';
 import { RouteBadge } from '../components/RouteBadge';
 import { ChatError, streamChat, type RouteInfo, type Status } from '../lib/api';
+import {
+  deleteConversation,
+  loadConversations,
+  newConversationId,
+  renameConversation,
+  saveConversation,
+  titleFrom,
+  type Conversation,
+} from '../lib/history';
 
 interface Turn {
   id: number;
@@ -26,6 +37,14 @@ const STARTERS = [
   '파이썬 리스트와 튜플의 차이를 예시 코드와 함께 짧게 정리해 줘.',
 ];
 
+/** 자주 쓰는 역할·말투. 고르면 아래 입력 칸에 채워지고, 고쳐 쓸 수 있습니다. */
+const ROLE_PRESETS = [
+  { label: '쉬운 설명', text: '초등학생도 이해할 수 있게 쉬운 말과 짧은 문장으로 설명해 주세요. 어려운 낱말은 풀어서 써 주세요.' },
+  { label: '짧게', text: '핵심만 세 문장 이내로 답해 주세요.' },
+  { label: '영어 선생님', text: '당신은 친절한 영어 선생님입니다. 제가 쓴 영어 문장을 고쳐 주고, 왜 고쳤는지 한국어로 짧게 설명해 주세요.' },
+  { label: '꼼꼼한 검토자', text: '제 글이나 생각에서 빈틈과 반대 의견을 먼저 짚어 주세요. 칭찬은 생략해도 됩니다.' },
+];
+
 /** 이전 대화를 OpenAI 메시지 형식으로 바꿉니다. 실패한 턴은 빼고 보냅니다. */
 function history(turns: Turn[]): ChatMessage[] {
   return turns.flatMap((t) =>
@@ -38,20 +57,88 @@ function history(turns: Turn[]): ChatMessage[] {
   );
 }
 
+/** 화면이 맨 아래 근처에 있는지. 답변이 나오는 동안 이때만 따라 내려갑니다. */
+const nearBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
+
 export function ChatPage({ status }: { status: Status | null }) {
   const [model, setModel] = useState(AUTO_MODEL_ID);
+  const [system, setSystem] = useState('');
+  const [showRole, setShowRole] = useState(false);
   const [input, setInput] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>(loadConversations);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  /** 새 답변이 끝났을 때만 저장하도록 표시해 둡니다 (지난 대화를 열기만 했을 때는 저장하지 않음). */
+  const dirtyRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  /** 사용자가 위로 올려 읽는 중이면 false. 그동안은 화면을 끌어내리지 않습니다. */
+  const stickRef = useRef(true);
   const busy = turns.some((t) => t.state === 'streaming');
   const noKeys = status !== null && status.providers.every((p) => !p.configured);
+  const configured = (provider: string) => status?.providers.find((p) => p.id === provider)?.configured ?? false;
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: 'end' });
+    const onScroll = () => {
+      stickRef.current = nearBottom();
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (stickRef.current) bottomRef.current?.scrollIntoView({ block: 'end' });
   }, [turns]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
+
+  // 답변이 끝날 때마다 이 브라우저에 대화를 저장합니다. 실패한 질문은 저장하지 않습니다.
+  useEffect(() => {
+    if (busy || !dirtyRef.current || !conversationId) return;
+    dirtyRef.current = false;
+    const done = turns.filter((t) => t.state === 'done');
+    if (done.length === 0) return;
+    setConversations((prev) =>
+      saveConversation({
+        id: conversationId,
+        // 이름을 바꿔 둔 대화는 그 이름을 그대로 씁니다.
+        title: prev.find((c) => c.id === conversationId)?.title ?? titleFrom(done[0].question),
+        updatedAt: Date.now(),
+        model,
+        system: system.trim() || undefined,
+        turns: done.map(({ id, question, answer, model: m, route, elapsedMs }) => ({ id, question, answer, model: m, route, elapsedMs })),
+      }),
+    );
+  }, [turns, busy, conversationId, model, system]);
+
+  function startNew() {
+    abortRef.current?.abort();
+    setTurns([]);
+    setConversationId(null);
+    setSystem('');
+    setShowRole(false);
+    setShowHistory(false);
+  }
+
+  function openConversation(c: Conversation) {
+    abortRef.current?.abort();
+    nextId = Math.max(nextId, ...c.turns.map((t) => t.id + 1));
+    setTurns(c.turns.map((t) => ({ ...t, state: 'done' as const })));
+    setConversationId(c.id);
+    setModel(c.model === AUTO_MODEL_ID || findModel(c.model) ? c.model : AUTO_MODEL_ID);
+    setSystem(c.system ?? '');
+    setShowHistory(false);
+    stickRef.current = true;
+  }
+
+  function removeConversation(id: string) {
+    setConversations(deleteConversation(id));
+    if (id === conversationId) {
+      setTurns([]);
+      setConversationId(null);
+    }
+  }
 
   const update = (id: number, patch: Partial<Turn>) =>
     setTurns((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
@@ -59,7 +146,12 @@ export function ChatPage({ status }: { status: Status | null }) {
   async function run(turn: Turn, prior: Turn[]) {
     const controller = new AbortController();
     abortRef.current = controller;
-    const messages: ChatMessage[] = [...history(prior), { role: 'user', content: turn.question }];
+    const role = system.trim();
+    const messages: ChatMessage[] = [
+      ...(role ? [{ role: 'system' as const, content: role }] : []),
+      ...history(prior),
+      { role: 'user', content: turn.question },
+    ];
     try {
       const result = await streamChat(
         turn.model,
@@ -70,6 +162,7 @@ export function ChatPage({ status }: { status: Status | null }) {
         },
         controller.signal,
       );
+      dirtyRef.current = true;
       update(turn.id, { state: 'done', answer: result.text, route: result.route, elapsedMs: result.elapsedMs });
     } catch (err) {
       if (controller.signal.aborted) {
@@ -88,113 +181,222 @@ export function ChatPage({ status }: { status: Status | null }) {
     if (!question || busy) return;
     const turn: Turn = { id: nextId++, question, answer: '', model, state: 'streaming' };
     const prior = turns;
+    if (!conversationId) setConversationId(newConversationId());
+    stickRef.current = true;
     setTurns([...prior, turn]);
     setInput('');
     void run(turn, prior);
   }
 
-  function retry(turn: Turn) {
+  /** 같은 질문을 다시 보냅니다. modelId를 주면 그 모델로 바꿔서 묻습니다. */
+  function retry(turn: Turn, modelId?: string) {
     if (busy) return;
     const prior = turns.filter((t) => t.id < turn.id);
-    const fresh: Turn = { ...turn, answer: '', state: 'streaming', error: undefined, route: undefined, elapsedMs: undefined };
+    const fresh: Turn = { ...turn, model: modelId ?? turn.model, answer: '', state: 'streaming', error: undefined, route: undefined, elapsedMs: undefined };
     setTurns((prev) => prev.map((t) => (t.id === turn.id ? fresh : t)));
     void run(fresh, prior);
   }
 
+  const lastId = turns[turns.length - 1]?.id;
+  const historyList = (
+    <HistoryList
+      conversations={conversations}
+      currentId={conversationId}
+      busy={busy}
+      onOpen={openConversation}
+      onDelete={removeConversation}
+      onRename={(id, title) => setConversations(renameConversation(id, title))}
+    />
+  );
+  const pill = 'rounded-full border border-control bg-transparent px-3.5 py-1 text-[14px] hover:border-ink';
+
   return (
-    <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col px-4">
-      <div className="flex-1 py-6">
-        {turns.length === 0 && (
-          <div className="pt-6">
-            <h1 className="text-[1.75rem] font-bold leading-tight">무엇이든 한국어로 물어보세요</h1>
-            <p className="mt-2 max-w-[56ch] text-muted">
-              자동을 고르면 응답이 빠른 모델부터 시도하고, 그 제공사가 잠시 실패하면 다른 제공사로 넘어갑니다. 누가 답했는지는 답변 아래에 표시됩니다.
-            </p>
-            {noKeys ? (
-              <div className="mt-6">
-                <ErrorPanel
-                  title="API 키를 먼저 넣어 주세요"
-                  message="서버에 API 키가 하나도 없습니다. 저장소 루트의 .env에 GROQ_API_KEY나 GEMINI_API_KEY 중 하나 이상을 넣고 서버를 다시 시작하세요. 키 발급 링크는 오른쪽 위에 있습니다."
-                />
-              </div>
-            ) : (
-              <div className="mt-6 flex flex-col items-start gap-2">
-                {STARTERS.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => send(s)}
-                    className="rounded-md border border-line bg-surface px-3 py-2 text-left text-[15px] hover:border-ink/40"
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            )}
+    <div className="mx-auto flex w-full max-w-[1200px] flex-1 gap-10 px-4">
+      {/* 넓은 화면: 지난 대화가 왼쪽에 항상 보입니다. */}
+      <aside aria-label="지난 대화" className="hidden w-64 shrink-0 lg:block">
+        <div className="sticky top-0 max-h-dvh overflow-y-auto pb-6 pt-4">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="text-[14px] font-semibold">지난 대화 {conversations.length}개</h2>
+            <button type="button" onClick={startNew} disabled={turns.length === 0} className={`${pill} disabled:opacity-40`}>
+              새 대화
+            </button>
           </div>
+          {historyList}
+        </div>
+      </aside>
+
+      <div className="mx-auto flex w-full min-w-0 max-w-[760px] flex-1 flex-col">
+        {/* 좁은 화면: 버튼을 눌러 목록을 엽니다. */}
+        <div className="flex items-center justify-between gap-2 pt-4 lg:hidden">
+          <button type="button" onClick={() => setShowHistory((v) => !v)} aria-expanded={showHistory} className={pill}>
+            지난 대화 {conversations.length}개
+          </button>
+          {turns.length > 0 && (
+            <button type="button" onClick={startNew} className={pill}>
+              새 대화
+            </button>
+          )}
+        </div>
+        {showHistory && (
+          <section aria-label="지난 대화" className="mt-2 max-h-[60dvh] overflow-y-auto border border-line p-3 lg:hidden">
+            {historyList}
+          </section>
         )}
 
-        <ol className="space-y-8">
-          {turns.map((t) => (
-            <li key={t.id}>
-              <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-lg bg-ink px-4 py-2.5 text-paper">{t.question}</p>
-              <div className="mt-4">
-                {t.state === 'error' && t.error ? (
-                  <ErrorPanel message={t.error.message} attempts={t.error.attempts} onRetry={busy ? undefined : () => retry(t)} />
-                ) : (
-                  <>
-                    <Answer text={t.answer} streaming={t.state === 'streaming'} />
-                    {t.route && <RouteBadge route={t.route} elapsedMs={t.state === 'done' ? t.elapsedMs : undefined} />}
-                  </>
+        <div className="flex-1 py-6">
+          {turns.length === 0 && (
+            <div className="pt-6">
+              <h1 className="text-[clamp(2rem,5vw,3rem)] font-semibold leading-[1.15] tracking-[-0.03em]">
+                무엇이든 한국어로 물어보세요<span className="title-period">.</span>
+              </h1>
+              <p className="mt-2 max-w-[56ch] text-muted">
+                자동을 고르면 순위가 높은 모델부터 시도하고, 그 서비스가 실패하거나 답이 늦으면 다른 서비스로 넘어갑니다. 누가 답했는지는 답변 아래에
+                표시됩니다.
+              </p>
+              {noKeys ? (
+                <div className="mt-6">
+                  <ErrorPanel
+                    title="API 키를 먼저 넣어 주세요"
+                    message="서버에 API 키가 하나도 없습니다. 저장소 루트의 .env에 키를 하나 이상 넣고 서버를 다시 시작하세요. 키 발급 링크는 모델 안내 화면에 있습니다."
+                  />
+                </div>
+              ) : (
+                <div className="mt-6 flex flex-col items-start gap-2">
+                  {STARTERS.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => send(s)}
+                      className="border-b border-line py-2.5 text-left text-[15px] hover:border-ink hover:text-accent"
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <ol className="space-y-8">
+            {turns.map((t) => (
+              <li key={t.id}>
+                <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-[20px] rounded-br-[4px] bg-ink px-4 py-2.5 text-paper">{t.question}</p>
+                <div className="mt-4">
+                  {t.state === 'error' && t.error ? (
+                    <ErrorPanel message={t.error.message} attempts={t.error.attempts} onRetry={busy ? undefined : () => retry(t)} />
+                  ) : (
+                    <>
+                      <Answer text={t.answer} streaming={t.state === 'streaming'} />
+                      {t.route && <RouteBadge route={t.route} elapsedMs={t.state === 'done' ? t.elapsedMs : undefined} />}
+                      {t.state === 'done' && (
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          <CopyButton label="답변 복사" getText={() => t.answer} />
+                          {/* 다시 묻기는 마지막 질문에서만 합니다. 앞의 답을 바꾸면 뒤 대화와 맞지 않게 되기 때문입니다. */}
+                          {t.id === lastId && !busy && (
+                            <>
+                              <button type="button" onClick={() => retry(t)} className="rounded-full border border-control px-3 py-0.5 text-[13px] hover:border-ink">
+                                다시 답변받기
+                              </button>
+                              <select
+                                value=""
+                                onChange={(e) => e.target.value && retry(t, e.target.value)}
+                                aria-label="다른 모델로 다시 묻기"
+                                className="max-w-full rounded-full border border-control bg-transparent px-3 py-0.5 text-[13px] hover:border-ink"
+                              >
+                                <option value="">다른 모델로 다시 묻기</option>
+                                {Object.values(PROVIDERS)
+                                  .filter((p) => configured(p.id))
+                                  .map((p) => (
+                                    <optgroup key={p.id} label={p.name}>
+                                      {MODELS.filter((m) => m.provider === p.id).map((m) => (
+                                        <option key={m.id} value={m.id}>
+                                          {m.label}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                  ))}
+                              </select>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ol>
+          <div ref={bottomRef} />
+        </div>
+
+        <form
+          className="sticky bottom-0 -mx-4 border-t border-ink bg-paper px-4 pb-4 pt-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            send(input);
+          }}
+        >
+          <div className="mb-2 flex flex-wrap items-end gap-x-3 gap-y-2">
+            <ModelSelect label="모델" value={model} onChange={setModel} status={status} disabled={busy} />
+            <button type="button" onClick={() => setShowRole((v) => !v)} aria-expanded={showRole} className={`${pill} mb-px`}>
+              역할·말투{system.trim() ? ' 지정됨' : ''}
+            </button>
+          </div>
+          {showRole && (
+            <div className="mb-3 border border-line p-3">
+              <label htmlFor="role" className="text-[13px] text-muted">
+                이 대화에서 AI가 따를 역할이나 말투를 적어 주세요. 비워 두면 평소대로 답합니다.
+              </label>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {ROLE_PRESETS.map((p) => (
+                  <button key={p.label} type="button" onClick={() => setSystem(p.text)} disabled={busy} className="rounded-full border border-control px-3 py-0.5 text-[13px] hover:border-ink disabled:opacity-50">
+                    {p.label}
+                  </button>
+                ))}
+                {system && (
+                  <button type="button" onClick={() => setSystem('')} disabled={busy} className="px-1 text-[13px] text-muted underline underline-offset-2 hover:text-ink">
+                    지우기
+                  </button>
                 )}
               </div>
-            </li>
-          ))}
-        </ol>
-        <div ref={bottomRef} />
+              <textarea
+                id="role"
+                value={system}
+                onChange={(e) => setSystem(e.target.value)}
+                rows={2}
+                disabled={busy}
+                placeholder="예: 초등학생도 이해할 수 있게 쉬운 말로 설명해 주세요."
+                className="mt-2 w-full resize-y border border-line bg-transparent px-3 py-2 text-[15px]"
+              />
+            </div>
+          )}
+          <div className="flex items-end gap-2">
+            <textarea
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  send(input);
+                }
+              }}
+              rows={2}
+              placeholder="메시지 입력 (Enter로 보내기, Shift+Enter로 줄바꿈)"
+              aria-label="메시지"
+              className="min-h-[3.25rem] flex-1 resize-y border border-line bg-transparent px-3 py-2 text-[16px]"
+            />
+            {busy ? (
+              <button type="button" onClick={() => abortRef.current?.abort()} className="h-[3.25rem] rounded-full border border-ink px-4 font-semibold">
+                중지
+              </button>
+            ) : (
+              <button type="submit" disabled={!input.trim()} className="h-[3.25rem] rounded-full bg-ink px-5 font-semibold text-paper disabled:opacity-40">
+                보내기
+              </button>
+            )}
+          </div>
+        </form>
       </div>
-
-      <form
-        className="sticky bottom-0 -mx-4 border-t border-line bg-paper px-4 pb-4 pt-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          send(input);
-        }}
-      >
-        <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
-          <ModelSelect label="모델" value={model} onChange={setModel} status={status} disabled={busy} />
-          {turns.length > 0 && !busy && (
-            <button type="button" onClick={() => setTurns([])} className="text-[14px] text-muted underline underline-offset-2 hover:text-ink">
-              대화 지우기
-            </button>
-          )}
-        </div>
-        <div className="flex items-end gap-2">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                send(input);
-              }
-            }}
-            rows={2}
-            placeholder="메시지 입력 (Enter로 보내기, Shift+Enter로 줄바꿈)"
-            aria-label="메시지"
-            className="min-h-[3.25rem] flex-1 resize-y rounded-md border border-line bg-surface px-3 py-2 text-[16px]"
-          />
-          {busy ? (
-            <button type="button" onClick={() => abortRef.current?.abort()} className="h-[3.25rem] rounded-md border border-ink px-4 font-semibold">
-              중지
-            </button>
-          ) : (
-            <button type="submit" disabled={!input.trim()} className="h-[3.25rem] rounded-md bg-ink px-5 font-semibold text-paper disabled:opacity-40">
-              보내기
-            </button>
-          )}
-        </div>
-      </form>
     </div>
   );
 }

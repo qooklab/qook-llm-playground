@@ -1,22 +1,43 @@
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ChatCompletionResponse } from '@qook/shared';
+import type { ChatCompletionResponse, ProviderId } from '@qook/shared';
 import { createApp } from '../app.js';
 import type { AppConfig } from '../env.js';
 
-type Reply = { status: number; body?: unknown; headers?: Record<string, string>; sse?: string[] };
-type Script = (provider: 'groq' | 'gemini', model: string, stream: boolean) => Reply;
+type Reply = { status: number; body?: unknown; headers?: Record<string, string>; sse?: string[]; delayMs?: number };
+
+/** GET /models에 돌려줄 제공사별 모델 목록 (모델 목록 점검 테스트용) */
+let modelLists: Partial<Record<ProviderId, string[]>> = {};
+type Script = (provider: ProviderId, model: string, stream: boolean) => Reply;
 
 /** 제공사 대신 응답하는 가짜 fetch. 호출 기록도 남깁니다. */
 function mockFetch(script: Script) {
   const calls: Array<{ provider: string; model: string; auth: string | null }> = [];
   const impl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
-    const provider = url.includes('groq.com') ? 'groq' : 'gemini';
+    const provider: ProviderId = url.includes('groq.com') ? 'groq' : url.includes('openrouter.ai') ? 'openrouter' : url.includes('cohere.ai') ? 'cohere' : 'gemini';
+    if (url.endsWith('/key')) {
+      return new Response(JSON.stringify({ data: { free_model_daily_requests: { used: 7, limit: 50, remaining: 43 } } }), { status: 200 });
+    }
+    if (url.endsWith('/models')) {
+      const list = modelLists[provider];
+      if (!list) return new Response('{}', { status: 404 });
+      return new Response(JSON.stringify({ data: list.map((id) => ({ id })) }), { status: 200 });
+    }
     const body = JSON.parse(String(init?.body));
     calls.push({ provider, model: body.model, auth: new Headers(init?.headers).get('authorization') });
     const r = script(provider, body.model, Boolean(body.stream));
+    if (r.delayMs) {
+      // 느린 제공사 흉내: 기다리는 동안 요청이 취소되면 fetch처럼 실패합니다.
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, r.delayMs);
+        init?.signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          reject(init.signal!.reason);
+        });
+      });
+    }
     if (r.sse) {
       const text = r.sse.map((d) => `data: ${d}\n\n`).join('');
       return new Response(text, { status: r.status, headers: { 'content-type': 'text/event-stream', ...r.headers } });
@@ -42,6 +63,7 @@ function completion(text: string, model: string): Reply {
 const servers: Server[] = [];
 afterEach(() => {
   for (const s of servers.splice(0)) s.close();
+  modelLists = {};
 });
 
 async function start(keys: AppConfig['apiKeys'], script: Script, extra: Partial<AppConfig> = {}) {
@@ -114,6 +136,17 @@ describe('POST /v1/chat/completions', () => {
     const body = await res.json();
     expect(body.error.attempts).toHaveLength(2);
     expect(calls.map((c) => c.provider)).toEqual(['gemini', 'groq']);
+  });
+
+  it('auto: 제공사 네 곳이 모두 있으면 앞의 세 곳이 실패해도 마지막 제공사까지 넘어간다', async () => {
+    const all = { groq: 'gk', gemini: 'gm', cohere: 'ck', openrouter: 'ok' };
+    const { post, calls } = await start(all, (p, m) => (p === 'openrouter' ? completion('ok', m) : { status: 503, body: {} }));
+    const res = await post({ messages: msgs });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-routed-via')).toBe('openrouter/nvidia/nemotron-3-ultra-550b-a55b:free');
+    expect(res.headers.get('x-fallback-attempts')).toBe('3');
+    expect(calls.map((c) => c.provider)).toEqual(['gemini', 'groq', 'cohere', 'openrouter']);
+    expect(calls[3].auth).toBe('Bearer ok');
   });
 
   it('직접 선택한 모델은 실패해도 전환하지 않는다', async () => {
@@ -261,6 +294,73 @@ describe('POST /v1/chat/completions', () => {
     const { post } = await start(BOTH, (_p, m) => completion('ok', m), { appToken: 'secret' });
     expect((await post({ messages: msgs })).status).toBe(401);
     expect((await post({ messages: msgs }, { authorization: 'Bearer secret' })).status).toBe(200);
+  });
+});
+
+describe('느린 제공사 건너뛰기', () => {
+  const chunk = JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: null }] });
+  const sse = { status: 200, sse: [chunk, '[DONE]'] };
+
+  it('auto: 첫 조각이 제한 시간 안에 안 오면 다음 제공사로 넘어간다', async () => {
+    const { post, calls } = await start(BOTH, (p) => (p === 'gemini' ? { ...sse, delayMs: 800 } : sse), { firstTokenTimeoutMs: 80 });
+    const res = await post({ messages: msgs, stream: true });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-routed-via')).toBe('groq/openai/gpt-oss-120b');
+    expect(res.headers.get('x-fallback-trail')).toBe('gemini/gemini-3.8-flash=timeout');
+    expect(calls.map((c) => c.provider)).toEqual(['gemini', 'groq']);
+    await res.text();
+  });
+
+  it('직접 고른 모델은 느려도 끝까지 기다린다', async () => {
+    const { post } = await start(BOTH, () => ({ ...sse, delayMs: 250 }), { firstTokenTimeoutMs: 80 });
+    const res = await post({ model: 'gemini/gemini-3.8-flash', messages: msgs, stream: true });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-routed-via')).toBe('gemini/gemini-3.8-flash');
+    await res.text();
+  });
+
+  it('auto: 넘어갈 다른 제공사가 없으면 느려도 기다린다', async () => {
+    const { post } = await start({ gemini: 'gm' }, () => ({ ...sse, delayMs: 250 }), { firstTokenTimeoutMs: 80 });
+    const res = await post({ messages: msgs, stream: true });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-fallback-attempts')).toBeNull();
+    await res.text();
+  });
+});
+
+describe('GET /api/usage/check', () => {
+  it('제공사 목록에서 사라진 모델을 알려 주고, 목록을 못 받은 제공사는 확인 실패로 표시한다', async () => {
+    modelLists = { groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'], gemini: ['models/gemini-3.8-flash', 'models/gemini-3.5-flash-lite', 'models/gemini-3.6-flash'] };
+    const { base } = await start({ groq: 'gk', gemini: 'gm', cohere: 'ck' }, (_p, m) => completion('ok', m));
+    const body = await (await fetch(base + '/api/usage/check')).json();
+    const by = Object.fromEntries(body.providers.map((p: { id: string }) => [p.id, p]));
+    expect(by.groq).toMatchObject({ ok: true, missing: ['groq/qwen/qwen3.8-27b'] });
+    expect(by.gemini).toMatchObject({ ok: true, missing: [] });
+    expect(by.cohere.ok).toBe(false);
+    expect(by.openrouter).toBeUndefined();
+  });
+});
+
+describe('GET /api/usage', () => {
+  it('보낸 요청 수, Groq의 마지막 남은 사용량, OpenRouter의 오늘 사용량을 돌려준다', async () => {
+    const all = { groq: 'gk', gemini: 'gm', openrouter: 'ok' };
+    const { base, post } = await start(all, (p, m) =>
+      p === 'gemini' ? { status: 503, body: {} } : { ...completion('ok', m), headers: { 'x-ratelimit-limit-requests': '100', 'x-ratelimit-remaining-requests': '98' } },
+    );
+    await post({ messages: msgs });
+    const body = await (await fetch(base + '/api/usage')).json();
+    const by = Object.fromEntries(body.providers.map((p: { id: string }) => [p.id, p]));
+    expect(by.gemini).toMatchObject({ configured: true, requestsOk: 0, requestsFailed: 1 });
+    expect(by.groq).toMatchObject({ requestsOk: 1, requestsFailed: 0 });
+    expect(by.groq.models[0]).toMatchObject({ id: 'groq/openai/gpt-oss-120b', quota: { requestsLimit: 100, requestsRemaining: 98 } });
+    expect(by.openrouter.daily).toEqual({ used: 7, limit: 50, remaining: 43 });
+    expect(by.cohere).toMatchObject({ configured: false, requestsOk: 0 });
+  });
+
+  it('APP_TOKEN이 설정되면 토큰 없이는 사용량을 볼 수 없다', async () => {
+    const { base } = await start(BOTH, (_p, m) => completion('ok', m), { appToken: 'secret' });
+    expect((await fetch(base + '/api/usage')).status).toBe(401);
+    expect((await fetch(base + '/api/usage', { headers: { authorization: 'Bearer secret' } })).status).toBe(200);
   });
 });
 

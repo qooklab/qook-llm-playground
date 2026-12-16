@@ -12,7 +12,7 @@ interface Props {
 /** 실패를 설명하고 다시 시도할 방법을 주는 패널 */
 export function ErrorPanel({ message, attempts = [], onRetry, retryLabel = '다시 시도', title = '응답을 받지 못했습니다' }: Props) {
   return (
-    <div role="alert" className="rounded-md border border-danger/40 bg-danger-soft px-4 py-3 text-[15px]">
+    <div role="alert" className="border-l-2 border-danger bg-danger-soft px-4 py-3 text-[15px]">
       <p className="font-semibold text-danger">{title}</p>
       <p className="mt-1 break-words">{message}</p>
       {attempts.length > 1 && (
@@ -30,7 +30,7 @@ export function ErrorPanel({ message, attempts = [], onRetry, retryLabel = '다�
           ))}
         </ul>
       )}
-      {attempts.some((a) => a.errorClass === 'billing') && (
+      {attempts.some((a) => a.errorClass === 'billing' && a.provider === 'gemini') && (
         <p className="mt-2 text-[14px]">
           Gemini 키가 결제가 연결된 Google 프로젝트에 있어 무료 한도가 적용되지 않았습니다. 결제를 연결하지 않은 새 프로젝트에서 키를 다시 만들면 무료로 쓸 수
           있습니다.{' '}
@@ -46,7 +46,7 @@ export function ErrorPanel({ message, attempts = [], onRetry, retryLabel = '다�
         <button
           type="button"
           onClick={onRetry}
-          className="mt-3 rounded-md border border-danger/50 bg-surface px-3 py-1.5 text-[14px] font-semibold text-danger hover:bg-danger-soft"
+          className="mt-3 rounded-full border border-danger/50 bg-transparent px-3 py-1.5 text-[14px] font-semibold text-danger hover:bg-danger-soft"
         >
           {retryLabel}
         </button>

@@ -2,7 +2,7 @@
 // freellmapi의 PlaygroundPage(streamChat, readChatStream)처럼 X-Routed-Via와
 // X-Fallback-* 헤더를 읽어 "누가 답했고, 전환했는지"를 화면에 넘깁니다.
 
-import { findModel, type AttemptRecord, type ChatMessage, type ProviderId, type QuotaInfo, type StatusResponse } from '@qook/shared';
+import { findModel, type AttemptRecord, type ChatMessage, type ProviderId, type QuotaInfo, type ModelCheckResponse, type StatusResponse, type UsageResponse } from '@qook/shared';
 
 const TOKEN_KEY = 'qook.appToken';
 
@@ -28,6 +28,28 @@ export type Status = StatusResponse & { authRequired: boolean };
 export async function fetchStatus(): Promise<Status> {
   const res = await fetch('/api/status');
   if (!res.ok) throw new Error(`서버 상태를 불러오지 못했습니다 (${res.status})`);
+  return res.json();
+}
+
+/** 제공사별 사용량을 불러옵니다. 접속 토큰이 설정된 서버에서는 토큰이 필요합니다. */
+export async function fetchUsage(): Promise<UsageResponse> {
+  const token = getAppToken();
+  let res: Response;
+  try {
+    res = await fetch('/api/usage', { headers: token ? { authorization: `Bearer ${token}` } : {} });
+  } catch {
+    throw new Error('서버에 연결하지 못했습니다. 서버가 켜져 있는지 확인하세요.');
+  }
+  if (res.status === 401) throw new Error('사용량을 보려면 화면 위쪽 "접속 토큰" 칸에 서버의 APP_TOKEN 값을 넣어 주세요.');
+  if (!res.ok) throw new Error(`사용량을 불러오지 못했습니다 (${res.status})`);
+  return res.json();
+}
+
+/** 우리 모델 목록이 각 제공사의 실제 목록에 아직 있는지 점검한 결과를 불러옵니다. */
+export async function fetchModelCheck(): Promise<ModelCheckResponse> {
+  const token = getAppToken();
+  const res = await fetch('/api/usage/check', { headers: token ? { authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new Error(`모델 목록을 점검하지 못했습니다 (${res.status})`);
   return res.json();
 }
 
@@ -102,6 +124,8 @@ export interface StreamResult {
   text: string;
   route: RouteInfo | null;
   elapsedMs: number;
+  /** 보낸 뒤 답의 첫 글자가 올 때까지 걸린 시간 */
+  firstTokenMs?: number;
 }
 
 /**
@@ -157,6 +181,7 @@ export async function streamChat(
   const decoder = new TextDecoder();
   let buffer = '';
   let text = '';
+  let firstTokenMs: number | undefined;
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -178,13 +203,14 @@ export async function streamChat(
         if (parsed.error) throw new ChatError(parsed.error.message ?? '응답 도중 오류가 났습니다.', 502);
         const delta = parsed.choices?.[0]?.delta?.content;
         if (delta) {
+          firstTokenMs ??= performance.now() - started;
           text += delta;
           handlers.onDelta(text);
         }
       }
     }
   }
-  return { text, route, elapsedMs: performance.now() - started };
+  return { text, route, elapsedMs: performance.now() - started, firstTokenMs };
 }
 
 export const ERROR_CLASS_LABEL: Record<string, string> = {

@@ -2,7 +2,7 @@
 // 요청·응답 모양은 OpenAI Chat Completions 형식을 따르고,
 // 라우팅 정보(_routed_via)는 freellmapi의 응답 보고 방식을 참고했습니다.
 
-export type ProviderId = 'groq' | 'gemini';
+export type ProviderId = 'groq' | 'gemini' | 'openrouter' | 'cohere';
 
 export type ChatRole = 'system' | 'user' | 'assistant';
 
@@ -106,6 +106,43 @@ export interface ProviderStatus {
   name: string;
   configured: boolean;
   keyUrl: string;
+}
+
+/** 제공사 하나의 사용량 (GET /api/usage) */
+export interface ProviderUsage {
+  id: ProviderId;
+  configured: boolean;
+  /** 서버를 켠 뒤 이 서버가 보낸 요청 수 */
+  requestsOk: number;
+  requestsFailed: number;
+  /** 이번 달(YYYY-MM)에 이 서버가 보낸 요청 수. 파일에 저장해 서버를 다시 켜도 이어서 셉니다. */
+  month: string;
+  monthOk: number;
+  monthFailed: number;
+  /** 제공사에 바로 물어본 오늘 사용량 (OpenRouter 무료 모델) */
+  daily?: { used: number; limit: number; remaining: number };
+  /** 모델별로 마지막 응답에서 본 남은 사용량 (Groq) */
+  models: Array<{ id: string; quota: QuotaInfo; seenAt: number }>;
+  error?: string;
+}
+
+export interface UsageResponse {
+  /** 서버를 켠 시각 (ms) */
+  startedAt: number;
+  providers: ProviderUsage[];
+}
+
+/** 제공사의 실제 모델 목록과 우리 목록을 견준 결과 (GET /api/usage/check) */
+export interface ModelCheckResponse {
+  checkedAt: number;
+  providers: Array<{
+    id: ProviderId;
+    /** 확인에 성공했는지. 실패하면 error에 이유가 있습니다. */
+    ok: boolean;
+    /** 우리 목록에는 있는데 제공사 목록에 없는 모델의 공개 ID */
+    missing: string[];
+    error?: string;
+  }>;
 }
 
 export interface StatusResponse {

@@ -10,7 +10,10 @@ if (problem) {
   console.error(`서버를 시작하지 않았습니다. ${problem}`);
   process.exit(1);
 }
-const { app, registry } = createApp(config, { clientDist: path.join(REPO_ROOT, 'client', 'dist') });
+const { app, registry } = createApp(config, {
+  clientDist: path.join(REPO_ROOT, 'client', 'dist'),
+  usageFile: path.join(REPO_ROOT, 'data', 'usage.json'),
+});
 
 app.listen(config.port, config.host, () => {
   console.log(`qook-llm-playground 서버: http://${config.host}:${config.port}`);

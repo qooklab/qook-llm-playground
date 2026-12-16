@@ -1,0 +1,25 @@
+{
+  "name": "qook LLM 플레이그라운드",
+  "short_name": "qook LLM",
+  "description": "무료 LLM 서비스 여러 곳을 한 화면에서 쓰고 비교합니다.",
+  "lang": "ko",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f3ef",
+  "theme_color": "#f4f3ef",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,46 +1,59 @@
 @import "tailwindcss";
 
-/* 디자인 토큰: 노선도처럼 제공사마다 고유한 선 색을 줍니다. */
+/* 디자인 토큰. qook-vqd(https://github.com/qooklab/qook-vqd)의 "종이, 잉크, 빨간 신호" 디자인을 따릅니다.
+   밝은 화면 전용이고, 면을 채운 카드 대신 가는 선으로 구역을 나눕니다.
+   제공사 색은 노선도처럼 제공사를 구분할 때만 씁니다. */
 :root {
-  --paper: #f2f4f1;
-  --surface: #ffffff;
-  --ink: #18233a;
-  --muted: #5b6577;
-  --line: #d9ddd6;
-  --gemini: #2e6be6;
-  --groq: #e2620b;
-  --danger: #c2372b;
-  --danger-soft: #fbe9e7;
+  --paper: #f4f3ef;
+  --surface: #f4f3ef;
+  --subtle: #ebeae5;
+  --ink: #191919;
+  --muted: #62615c;
+  --line: #d6d5cf;
+  --control-line: #99988f;
+  --accent: #c82e25;
+  --accent-soft: #f3e2dd;
+  --gemini: #2a5bd7;
+  --groq: #b96a12;
+  --openrouter: #6f4bc4;
+  --cohere: #0b7a63;
+  --danger: #a23332;
+  --danger-soft: #fff0ef;
   color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #141a24;
-    --surface: #1c2431;
-    --ink: #e7ebf2;
-    --muted: #9aa5b8;
-    --line: #2f3a4b;
-    --gemini: #6b98f2;
-    --groq: #f2884a;
-    --danger: #f07a6e;
-    --danger-soft: #3a2224;
-    color-scheme: dark;
-  }
 }
 
 @theme inline {
   --color-paper: var(--paper);
   --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
   --color-ink: var(--ink);
   --color-muted: var(--muted);
   --color-line: var(--line);
+  --color-control: var(--control-line);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
   --color-gemini: var(--gemini);
   --color-groq: var(--groq);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
-  --font-sans: "IBM Plex Sans KR", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --font-sans: "Josefin Sans", "Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+}
+
+::selection {
+  background: var(--accent);
+  color: #fff;
+}
+
+h1,
+h2,
+h3 {
+  letter-spacing: -0.03em;
+}
+
+/* 제목 끝에 찍는 빨간 마침표 */
+.title-period {
+  color: var(--accent);
 }
 
 html,
@@ -59,8 +72,8 @@ body {
 }
 
 :focus-visible {
-  outline: 2px solid var(--gemini);
-  outline-offset: 2px;
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
 /* 답변 본문(마크다운) */
@@ -79,7 +92,7 @@ body {
 .answer ul { list-style: disc; padding-left: 1.4em; }
 .answer ol { list-style: decimal; padding-left: 1.4em; }
 .answer li + li { margin-top: 0.25em; }
-.answer a { color: var(--gemini); text-decoration: underline; }
+.answer a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .answer code {
   font-family: var(--font-mono);
   font-size: 0.875em;

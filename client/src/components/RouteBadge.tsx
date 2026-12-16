@@ -4,15 +4,11 @@
 
 import { findModel, modelDisplayName, type ProviderId } from '@qook/shared';
 import { ERROR_CLASS_LABEL, type RouteInfo } from '../lib/api';
+import { providerColor } from '../lib/providers';
 import { QuotaLine } from './QuotaLine';
 
-const LINE_COLOR: Record<ProviderId, string> = {
-  gemini: 'var(--gemini)',
-  groq: 'var(--groq)',
-};
-
 function Station({ provider, publicId, failed, note }: { provider: ProviderId; publicId: string; failed?: boolean; note?: string }) {
-  const color = LINE_COLOR[provider] ?? 'var(--muted)';
+  const color = providerColor(provider);
   const found = findModel(publicId);
   const label = found ? modelDisplayName(found) : publicId;
   return (

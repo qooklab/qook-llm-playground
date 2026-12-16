@@ -16,6 +16,8 @@ export interface AppConfig {
   /** 제공사별 API 키. 비어 있으면 그 제공사는 쓰지 않습니다. */
   apiKeys: Partial<Record<ProviderId, string>>;
   upstreamTimeoutMs: number;
+  /** 자동 모드에서 답의 첫 조각을 이 시간 안에 못 받으면 다음 제공사로 넘어갑니다. */
+  firstTokenTimeoutMs?: number;
 }
 
 function clean(value: string | undefined): string | undefined {
@@ -36,6 +38,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     appToken: clean(env.APP_TOKEN),
     apiKeys,
     upstreamTimeoutMs: Number(env.UPSTREAM_TIMEOUT_MS) || 30_000,
+    firstTokenTimeoutMs: Number(env.FIRST_TOKEN_TIMEOUT_MS) || 12_000,
   };
 }
 

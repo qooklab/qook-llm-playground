@@ -13,6 +13,8 @@ export interface CallOptions {
   max_tokens?: number;
   /** 클라이언트 연결이 끊기면 업스트림 요청도 멈춥니다. */
   signal?: AbortSignal;
+  /** 스트리밍에서 첫 조각을 기다리는 시간. 넘으면 시간 초과로 실패해서 다음 후보로 넘어갈 수 있습니다. */
+  firstTokenTimeoutMs?: number;
 }
 
 export interface ProviderAdapter {
@@ -123,14 +125,14 @@ export class OpenAICompatProvider implements ProviderAdapter {
   }
 
   /** 시간 제한과 클라이언트 취소를 하나의 AbortController로 묶습니다. */
-  private controller(signal?: AbortSignal): { controller: AbortController; clear: () => void; reset: (ms: number) => void } {
+  private controller(signal?: AbortSignal, initialMs?: number): { controller: AbortController; clear: () => void; reset: (ms: number) => void } {
     const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     const reset = (ms: number) => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => controller.abort(new DOMException('timeout', 'TimeoutError')), ms);
     };
-    reset(this.s.timeoutMs);
+    reset(initialMs ?? this.s.timeoutMs);
     const onAbort = () => controller.abort(signal?.reason);
     signal?.addEventListener('abort', onAbort, { once: true });
     const clear = () => {
@@ -175,7 +177,8 @@ export class OpenAICompatProvider implements ProviderAdapter {
     messages: ChatMessage[],
     opts: CallOptions,
   ): Promise<{ chunks: AsyncGenerator<ChatCompletionChunk>; quota?: QuotaInfo }> {
-    const { controller, clear, reset } = this.controller(opts.signal);
+    const firstMs = opts.firstTokenTimeoutMs ? Math.min(opts.firstTokenTimeoutMs, this.s.timeoutMs) : undefined;
+    const { controller, clear, reset } = this.controller(opts.signal, firstMs);
     let res: Response;
     try {
       res = await this.send(model, this.body(model, messages, opts, true), controller);
@@ -278,7 +281,11 @@ function extractMessage(text: string): string {
   try {
     let parsed: unknown = JSON.parse(text);
     if (Array.isArray(parsed)) parsed = parsed[0];
-    const msg = (parsed as { error?: { message?: string } })?.error?.message;
+    const error = (parsed as { error?: { message?: string; metadata?: { raw?: unknown } } })?.error;
+    // OpenRouter는 message에 'Provider returned error'만 넣고, 실제 이유는 metadata.raw에 둡니다.
+    const raw = error?.metadata?.raw;
+    if (typeof raw === 'string' && raw.trim()) return raw.trim().slice(0, 300);
+    const msg = error?.message;
     if (msg) return msg.slice(0, 300);
   } catch {
     /* 본문이 JSON이 아니면 앞부분만 씁니다 */
