@@ -54,13 +54,25 @@ function noKeysMessage(): string {
   return `설정된 API 키가 없습니다. 서버의 .env에 ${names}를 넣고 서버를 다시 시작하세요.`;
 }
 
-export function planRoute(modelId: string | undefined, registry: ProviderRegistry, cooldowns: CooldownTracker): RoutePlan {
+/** 자동 모드 후보 순서. autoOrder(환경변수 AUTO_ORDER)가 있으면 그 순서를, 없으면 catalog의 순위를 씁니다. */
+export function resolveAutoChain(autoOrder?: string[]): ModelInfo[] {
+  if (!autoOrder?.length) return autoChain();
+  const chain = autoOrder.map((id) => findModel(id)).filter((m): m is ModelInfo => m !== undefined);
+  return chain.length > 0 ? chain : autoChain();
+}
+
+export function planRoute(
+  modelId: string | undefined,
+  registry: ProviderRegistry,
+  cooldowns: CooldownTracker,
+  autoOrder?: string[],
+): RoutePlan {
   if (registry.size === 0) {
     throw new RouteError(noKeysMessage(), 503, 'no_providers_configured');
   }
 
   if (isAutoModel(modelId)) {
-    const usable = autoChain().filter((m) => registry.has(m.provider));
+    const usable = resolveAutoChain(autoOrder).filter((m) => registry.has(m.provider));
     if (usable.length === 0) {
       throw new RouteError('자동 모드에 쓸 수 있는 모델이 없습니다.', 503, 'no_auto_candidates');
     }

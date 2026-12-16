@@ -50,10 +50,10 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): AppHandle {
     res.status(401).json(errorBody('APP_TOKEN이 필요합니다. Authorization: Bearer <토큰> 헤더를 보내세요.', 'authentication_error', 'invalid_app_token'));
   };
 
-  app.use('/v1', requireToken, chatRouter(registry, cooldowns, usage, { firstTokenTimeoutMs: config.firstTokenTimeoutMs }), modelsRouter(registry));
+  app.use('/v1', requireToken, chatRouter(registry, cooldowns, usage, { firstTokenTimeoutMs: config.firstTokenTimeoutMs, autoOrder: config.autoOrder }), modelsRouter(registry));
   // 사용량은 내 계정 정보이므로 토큰이 있어야 볼 수 있습니다.
   app.use('/api/usage', requireToken, usageRouter(config, registry, usage, deps.fetch));
-  app.use('/api', statusRouter(registry, Boolean(config.appToken)));
+  app.use('/api', statusRouter(registry, Boolean(config.appToken), config.autoOrder));
 
   app.use('/v1', (_req, res) => {
     res.status(404).json(errorBody('없는 경로입니다. POST /v1/chat/completions 또는 GET /v1/models를 쓰세요.', 'invalid_request_error', 'not_found'));

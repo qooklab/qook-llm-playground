@@ -92,17 +92,19 @@ npm start
 
 | API에서 쓰는 ID | 자동 모드 순서 |
 |---|---|
-| `gemini/gemini-3.8-flash` | 1 |
-| `groq/openai/gpt-oss-120b` | 2 |
+| `groq/openai/gpt-oss-120b` | 1 |
+| `cohere/command-a-plus-05-2026` | 2 |
 | `gemini/gemini-3.5-flash-lite` | 3 |
 | `groq/openai/gpt-oss-20b` | 4 |
-| `cohere/command-a-plus-05-2026` | 5 |
-| `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` | 6 |
+| `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` | 5 |
+| `gemini/gemini-3.8-flash` | 6 |
 | `gemini/gemini-3.6-flash` | (직접 선택만) |
 | `groq/qwen/qwen3.8-27b` | (직접 선택만, 미리보기 모델) |
 | `cohere/command-a-03-2025` | (직접 선택만) |
 | `openrouter/z-ai/glm-5.3:free` | (직접 선택만) |
 | `openrouter/google/gemma-4-31b-it:free` | (직접 선택만, 혼잡할 때 자주 막힘) |
+
+자동 순서는 답이 빨리 시작되는 순서입니다. 2026-12-17에 실제 키로 재 보니 첫 글자까지 Groq와 Cohere는 1~3초, Gemini 3.5 Flash-Lite는 4~5초, Gemini 3.8 Flash는 15~24초가 걸렸습니다. Gemini 3.8 Flash는 한국어 품질이 좋지만 느려서 맨 뒤에 두었고, 쓰고 싶을 때는 모델을 직접 고르면 됩니다. 순서는 환경변수 `AUTO_ORDER`로 바꿀 수 있습니다.
 
 Gemini는 무료 등급이 있는 안정판 모델만 넣었습니다. Groq의 Llama 모델은 문서에 프로덕션으로 나오지만 일반 무료 계정에서는 쓸 수 없어(호출하면 404) 뺐습니다. 미리보기 모델인 Qwen은 예고 없이 사라질 수 있어 자동 모드에는 넣지 않고 직접 선택만 할 수 있게 했습니다.
 
@@ -174,6 +176,7 @@ X-Fallback-Trail: gemini/gemini-3.8-flash=rate_limit
 | `API_PORT` | `3001` | API 서버 포트. 호스팅 환경이 정하는 `PORT`와 섞이지 않도록 이름을 따로 씁니다. |
 | `HOST` | `127.0.0.1` | 내 컴퓨터에서만 접속할 수 있게 묶습니다. 다른 기기에서 접속하려면 `0.0.0.0`으로 바꾸고 `APP_TOKEN`도 설정하세요. `APP_TOKEN` 없이 바꾸면 서버가 켜지지 않습니다. |
 | `APP_TOKEN` | (없음) | 값을 넣으면 `/v1`에 `Authorization: Bearer <값>`이 필요합니다. 웹 화면에는 토큰 입력 칸이 나타납니다. |
+| `AUTO_ORDER` | (없음) | 자동 모드 순서를 직접 정합니다. 모델 ID를 쉼표로 이어 적습니다. 예: `groq/openai/gpt-oss-120b,gemini/gemini-3.5-flash-lite` |
 | `FIRST_TOKEN_TIMEOUT_MS` | `12000` | 자동 모드에서 답이 이 시간 안에 시작되지 않으면 다음 제공사로 넘어갑니다. |
 | `UPSTREAM_TIMEOUT_MS` | `30000` | 제공사 요청 하나의 제한 시간 |
 

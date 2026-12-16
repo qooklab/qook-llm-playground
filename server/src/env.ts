@@ -18,6 +18,8 @@ export interface AppConfig {
   upstreamTimeoutMs: number;
   /** 자동 모드에서 답의 첫 조각을 이 시간 안에 못 받으면 다음 제공사로 넘어갑니다. */
   firstTokenTimeoutMs?: number;
+  /** 자동 모드 순서를 직접 정할 때 쓰는 공개 모델 ID 목록. 없으면 catalog의 순위를 따릅니다. */
+  autoOrder?: string[];
 }
 
 function clean(value: string | undefined): string | undefined {
@@ -39,6 +41,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     apiKeys,
     upstreamTimeoutMs: Number(env.UPSTREAM_TIMEOUT_MS) || 30_000,
     firstTokenTimeoutMs: Number(env.FIRST_TOKEN_TIMEOUT_MS) || 12_000,
+    autoOrder: clean(env.AUTO_ORDER)
+      ?.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
   };
 }
 

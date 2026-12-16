@@ -190,7 +190,10 @@ export function ModelsPage({ status }: { status: Status | null }) {
                   <li key={m.id} className="px-4 py-3">
                     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                       <span className="font-semibold">{modelDisplayName(m)}</span>
-                      {m.autoPriority !== undefined && <span className="rounded-full border border-line px-2 text-[12px]">자동 {m.autoPriority}순위</span>}
+                      {/* 순위는 서버가 알려 준 실제 자동 순서(키가 있는 서비스만)로 보여 줍니다. */}
+                      {status && status.autoChain.includes(m.id) && (
+                        <span className="rounded-full border border-line px-2 text-[12px]">자동 {status.autoChain.indexOf(m.id) + 1}순위</span>
+                      )}
                       {m.thinking && <span className="rounded-full border border-line px-2 text-[12px]">생각하는 모델</span>}
                       {checked?.ok && checked.missing.includes(m.id) && (
                         <span className="rounded-full border border-danger px-2 text-[12px] text-danger">지금 목록에 없음</span>

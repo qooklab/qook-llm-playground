@@ -77,7 +77,7 @@ export function chatRouter(
   registry: ProviderRegistry,
   cooldowns: CooldownTracker,
   usage?: UsageTracker,
-  settings: { firstTokenTimeoutMs?: number } = {},
+  settings: { firstTokenTimeoutMs?: number; autoOrder?: string[] } = {},
 ): Router {
   const router = Router();
 
@@ -108,7 +108,7 @@ export function chatRouter(
     const opts = { temperature: body.temperature, max_tokens: body.max_tokens, signal: clientAbort.signal };
 
     try {
-      const plan = planRoute(body.model, registry, cooldowns);
+      const plan = planRoute(body.model, registry, cooldowns, settings.autoOrder);
 
       if (!body.stream) {
         const { value, routed } = await runWithFallback(plan, registry, cooldowns, (p, m) =>

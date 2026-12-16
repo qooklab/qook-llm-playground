@@ -60,6 +60,16 @@ function completion(text: string, model: string): Reply {
   };
 }
 
+/** 전환 규칙 테스트가 catalog의 순위 변경에 흔들리지 않도록, 테스트용 자동 순서를 고정합니다. */
+const TEST_AUTO_ORDER = [
+  'gemini/gemini-3.8-flash',
+  'groq/openai/gpt-oss-120b',
+  'gemini/gemini-3.5-flash-lite',
+  'groq/openai/gpt-oss-20b',
+  'cohere/command-a-plus-05-2026',
+  'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free',
+];
+
 const servers: Server[] = [];
 afterEach(() => {
   for (const s of servers.splice(0)) s.close();
@@ -67,7 +77,7 @@ afterEach(() => {
 });
 
 async function start(keys: AppConfig['apiKeys'], script: Script, extra: Partial<AppConfig> = {}) {
-  const config: AppConfig = { port: 0, host: '127.0.0.1', apiKeys: keys, upstreamTimeoutMs: 5000, ...extra };
+  const config: AppConfig = { port: 0, host: '127.0.0.1', apiKeys: keys, upstreamTimeoutMs: 5000, autoOrder: TEST_AUTO_ORDER, ...extra };
   const fetchMock = mockFetch(script);
   const { app } = createApp(config, { fetch: fetchMock.impl });
   const server = await new Promise<Server>((resolve) => {
@@ -294,6 +304,30 @@ describe('POST /v1/chat/completions', () => {
     const { post } = await start(BOTH, (_p, m) => completion('ok', m), { appToken: 'secret' });
     expect((await post({ messages: msgs })).status).toBe(401);
     expect((await post({ messages: msgs }, { authorization: 'Bearer secret' })).status).toBe(200);
+  });
+});
+
+describe('자동 순서', () => {
+  it('AUTO_ORDER가 없으면 catalog 순위대로, 빠른 Groq부터 시도한다', async () => {
+    const all = { groq: 'gk', gemini: 'gm', cohere: 'ck', openrouter: 'ok' };
+    const { post, calls, base } = await start(all, () => ({ status: 503, body: {} }), { autoOrder: undefined });
+    await post({ messages: msgs });
+    expect(calls.map((c) => c.provider + '/' + c.model)).toEqual([
+      'groq/openai/gpt-oss-120b',
+      'cohere/command-a-plus-05-2026',
+      'gemini/gemini-3.5-flash-lite',
+      'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free',
+    ]);
+    const status = await (await fetch(base + '/api/status')).json();
+    expect(status.autoChain[0]).toBe('groq/openai/gpt-oss-120b');
+    expect(status.autoChain.at(-1)).toBe('gemini/gemini-3.8-flash');
+  });
+
+  it('AUTO_ORDER로 순서를 바꿀 수 있고, 모르는 모델 ID는 건너뛴다', async () => {
+    const { post, calls } = await start(BOTH, (_p, m) => completion('ok', m), { autoOrder: ['nope/model', 'gemini/gemini-3.5-flash-lite', 'groq/openai/gpt-oss-20b'] });
+    const res = await post({ messages: msgs });
+    expect(res.headers.get('x-routed-via')).toBe('gemini/gemini-3.5-flash-lite');
+    expect(calls).toHaveLength(1);
   });
 });
 

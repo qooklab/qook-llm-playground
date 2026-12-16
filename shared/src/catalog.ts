@@ -102,10 +102,14 @@ function model(provider: ProviderId, upstreamId: string, label: string, note: st
 
 // Groq의 Llama 모델(llama-3.3-70b-versatile 등)은 문서에 프로덕션으로 나오지만 가격이 "ContactSales"이고,
 // 일반 무료 계정의 GET /models에는 나오지 않습니다(호출하면 404). 그래서 넣지 않았습니다. (2026-12-05 확인)
+// 자동 순서는 답이 빨리 시작되는 순서입니다. 2026-12-17에 실제 키로 재 보니 첫 글자까지
+// Groq와 Cohere는 1~3초, Gemini 3.5 Flash-Lite는 4~5초, Gemini 3.8 Flash는 15~24초가 걸렸습니다.
+// 느린 Gemini 3.8 Flash는 맨 뒤에 두어, 앞의 서비스가 모두 막혔을 때만 끝까지 기다려 씁니다.
+// 순서를 바꾸려면 여기 숫자를 고치거나 서버 환경변수 AUTO_ORDER를 쓰세요.
 export const MODELS: ModelInfo[] = [
-  model('gemini', 'gemini-3.8-flash', 'Gemini 3.8 Flash', '한국어 품질이 좋은 기본 모델', { autoPriority: 1, maker: 'Google' }),
+  model('gemini', 'gemini-3.8-flash', 'Gemini 3.8 Flash', '한국어 품질이 좋지만 무료 등급에서는 답이 늦게 시작됨', { autoPriority: 6, maker: 'Google' }),
   model('groq', 'openai/gpt-oss-120b', 'GPT-OSS 120B', 'OpenAI가 공개한 대형 모델. 추론과 정리를 잘함', {
-    autoPriority: 2,
+    autoPriority: 1,
     maker: 'OpenAI',
     contextWindow: 131_072,
     thinking: true,
@@ -124,7 +128,7 @@ export const MODELS: ModelInfo[] = [
   }),
   // Cohere 체험 키: 월 1,000회, 분당 20회 (https://docs.cohere.com/docs/rate-limits, 2026-12-17 확인)
   model('cohere', 'command-a-plus-05-2026', 'Command A+', 'Cohere의 최신 범용 모델. 짧고 정확하게 답하는 편', {
-    autoPriority: 5,
+    autoPriority: 2,
     maker: 'Cohere',
     contextWindow: 128_000,
   }),
@@ -134,7 +138,7 @@ export const MODELS: ModelInfo[] = [
   // 2026-12-17에 실제 키로 호출해 보니 Gemma는 "temporarily rate-limited upstream"(모든 사용자가 함께 쓰는 한도)으로
   // 자주 막혀서, 자동 모드에는 안정적으로 답한 Nemotron을 넣었습니다.
   model('openrouter', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'Nemotron 3 Ultra', 'NVIDIA의 대형 모델. 무료 모델 중 안정적으로 응답함', {
-    autoPriority: 6,
+    autoPriority: 5,
     maker: 'NVIDIA',
     contextWindow: 1_000_000,
   }),

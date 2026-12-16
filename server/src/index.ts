@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { PROVIDERS } from '@qook/shared';
+import { findModel, PROVIDERS } from '@qook/shared';
 import { createApp } from './app.js';
 import { exposureProblem, loadConfig, REPO_ROOT } from './env.js';
 
@@ -24,4 +24,6 @@ app.listen(config.port, config.host, () => {
     console.log('  ⚠ 키가 하나도 없습니다. .env.example을 .env로 복사하고 키를 넣으세요.');
   }
   if (config.appToken) console.log('  /v1 API는 APP_TOKEN 인증이 필요합니다.');
+  const unknown = (config.autoOrder ?? []).filter((id) => !findModel(id));
+  if (unknown.length) console.log(`  ⚠ AUTO_ORDER에 모르는 모델이 있어 건너뜁니다: ${unknown.join(', ')}`);
 });

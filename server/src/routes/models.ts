@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { autoChain, AUTO_MODEL_ID, MODELS, PROVIDERS, type StatusResponse } from '@qook/shared';
+import { AUTO_MODEL_ID, MODELS, PROVIDERS, type StatusResponse } from '@qook/shared';
+import { resolveAutoChain } from '../router.js';
 import type { ProviderRegistry } from '../providers/index.js';
 
 /** GET /v1/models — OpenAI 형식의 모델 목록 (키가 설정된 제공사의 모델만) */
@@ -22,7 +23,7 @@ export function modelsRouter(registry: ProviderRegistry): Router {
 }
 
 /** GET /api/status — 웹 화면용. 어떤 제공사가 설정되었는지만 알려 주고 키 값은 절대 보내지 않습니다. */
-export function statusRouter(registry: ProviderRegistry, authRequired: boolean): Router {
+export function statusRouter(registry: ProviderRegistry, authRequired: boolean, autoOrder?: string[]): Router {
   const router = Router();
   router.get('/status', (_req, res) => {
     const body: StatusResponse & { authRequired: boolean } = {
@@ -32,7 +33,7 @@ export function statusRouter(registry: ProviderRegistry, authRequired: boolean):
         configured: registry.has(p.id),
         keyUrl: p.keyUrl,
       })),
-      autoChain: autoChain()
+      autoChain: resolveAutoChain(autoOrder)
         .filter((m) => registry.has(m.provider))
         .map((m) => m.id),
       authRequired,
