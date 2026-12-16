@@ -41,14 +41,14 @@ export function HistoryList({ conversations, currentId, busy, onOpen, onDelete, 
         onChange={(e) => setQuery(e.target.value)}
         placeholder="대화 검색"
         aria-label="대화 검색"
-        className="w-full border-0 border-b border-control bg-transparent px-0 py-1.5 text-[14px] focus:border-ink"
+        className="w-full border-0 border-b border-control bg-transparent px-0 py-1.5 text-[14px] placeholder:text-control focus:border-ink focus:outline-none"
       />
       {shown.length === 0 ? (
         <p className="mt-3 text-[14px] text-muted">검색어 "{query.trim()}"에 맞는 대화가 없습니다.</p>
       ) : (
         <ul className="divide-y divide-line">
           {shown.map((c) => (
-            <li key={c.id} className="py-2">
+            <li key={c.id} className={`relative py-2 pl-3 ${c.id === currentId ? 'before:absolute before:left-0 before:top-[1.05rem] before:size-1.5 before:rounded-full before:bg-accent' : ''}`}>
               {editing?.id === c.id ? (
                 <input
                   autoFocus
@@ -73,10 +73,11 @@ export function HistoryList({ conversations, currentId, busy, onOpen, onDelete, 
                   <span className="block truncate text-[15px]">{c.title}</span>
                 </button>
               )}
-              <div className="mt-0.5 flex items-center gap-3 text-[12px] text-muted">
+              <div className="row-meta mt-0.5 flex items-center gap-3 text-[12px] text-muted">
                 <span className="mr-auto">
                   {when(c.updatedAt)}, 질문 {c.turns.length}개
                 </span>
+                <span className="row-actions flex gap-3">
                 <button type="button" onClick={() => setEditing({ id: c.id, title: c.title })} disabled={busy} className="hover:text-ink disabled:opacity-50">
                   이름 바꾸기
                 </button>
@@ -89,6 +90,7 @@ export function HistoryList({ conversations, currentId, busy, onOpen, onDelete, 
                 >
                   삭제
                 </button>
+                </span>
               </div>
             </li>
           ))}

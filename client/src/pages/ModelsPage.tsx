@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { findModel, MODELS, modelDisplayName, PROVIDERS, type ModelCheckResponse, type ProviderInfo, type ProviderUsage, type UsageResponse } from '@qook/shared';
 import { formatReset } from '../components/QuotaLine';
+import { RouteMap } from '../components/RouteMap';
 import { fetchModelCheck, fetchUsage, type Status } from '../lib/api';
 import { providerColor } from '../lib/providers';
 
@@ -111,9 +112,8 @@ function UsageBlock({ info, usage, error }: { info: ProviderInfo; usage?: Provid
           )}
         </p>
       )}
-      <p className="text-[13px] text-muted">
-        이 앱이 보낸 요청: 이번 달 성공 {fmt(usage.monthOk)}번, 실패 {fmt(usage.monthFailed)}번 (서버를 켠 뒤 성공 {fmt(usage.requestsOk)}번, 실패{' '}
-        {fmt(usage.requestsFailed)}번)
+      <p className="nums text-[13px] text-muted">
+        이번 달 이 앱이 보낸 요청 {fmt(usage.monthOk)}번{usage.monthFailed > 0 && `, 실패 ${fmt(usage.monthFailed)}번`}
       </p>
     </div>
   );
@@ -143,24 +143,55 @@ export function ModelsPage({ status }: { status: Status | null }) {
   useEffect(refresh, [refresh]);
 
   return (
-    <div className="mx-auto w-full max-w-[1000px] flex-1 px-4 py-6">
+    <div className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="max-w-[60ch]">
           <h1 className="text-[clamp(2rem,5vw,3rem)] font-semibold leading-[1.15] tracking-[-0.03em]">모델 안내<span className="title-period">.</span></h1>
           <p className="mt-2 text-muted">연결할 수 있는 서비스와 모델, 무료 한도, 지금 남은 사용량입니다. 모델 목록에 있는 것은 모두 무료로 쓸 수 있는 모델입니다.</p>
         </div>
-        <button type="button" onClick={refresh} disabled={loading} className="rounded-full border border-ink px-3 py-1.5 text-[14px] font-semibold disabled:opacity-40">
+        <button type="button" onClick={refresh} disabled={loading} className="btn">
           {loading ? '불러오는 중' : '사용량 새로 고침'}
         </button>
       </div>
 
-      <div className="mt-6 space-y-5">
+      {status && status.autoChain.length > 0 && (
+        <section aria-labelledby="auto-order" className="mt-6 border-t border-ink pt-4">
+          <h2 id="auto-order" className="text-[14px] font-semibold">
+            자동 선택이 시도하는 순서
+          </h2>
+          <div className="mt-4">
+            <RouteMap ids={status.autoChain} />
+          </div>
+          <p className="mt-2 max-w-[70ch] text-[13px] text-muted">
+            첫 역부터 시도하고, 막히거나 답이 늦으면 다음 역으로 갈아탑니다. 종착역은 느려도 끝까지 기다립니다. 키가 없는 서비스는 노선에서 빠집니다.
+          </p>
+        </section>
+      )}
+
+      <nav aria-label="서비스로 바로 가기" className="mt-6 flex flex-wrap gap-2">
+        {Object.values(PROVIDERS).map((info) => (
+          <button
+            key={info.id}
+            type="button"
+            className="btn"
+            onClick={() => {
+              const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+              document.getElementById(`p-${info.id}`)?.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+            }}
+          >
+            <span aria-hidden className="size-2 rounded-full" style={{ background: providerColor(info.id) }} />
+            {info.name}
+          </button>
+        ))}
+      </nav>
+
+      <div className="mt-4 space-y-5">
         {Object.values(PROVIDERS).map((info) => {
           const configured = status?.providers.find((p) => p.id === info.id)?.configured ?? false;
           const models = MODELS.filter((m) => m.provider === info.id);
           const checked = check?.providers.find((p) => p.id === info.id);
           return (
-            <section key={info.id} aria-labelledby={`p-${info.id}`} className="border border-line bg-transparent" style={{ borderLeft: `5px solid ${providerColor(info.id)}` }}>
+            <section key={info.id} aria-labelledby={`p-${info.id}`} className="scroll-mt-4 border border-line bg-transparent" style={{ borderLeft: `5px solid ${providerColor(info.id)}` }}>
               <div className="grid gap-5 p-4 md:grid-cols-[1fr_minmax(260px,340px)]">
                 <div>
                   <h2 id={`p-${info.id}`} className="flex flex-wrap items-baseline gap-x-3 text-[1.2rem] font-bold">

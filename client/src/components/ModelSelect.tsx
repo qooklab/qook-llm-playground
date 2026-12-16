@@ -10,23 +10,26 @@ interface Props {
   label: string;
   disabled?: boolean;
   id?: string;
+  /** 라벨 글자를 화면에 보이지 않고 접근성 이름으로만 씁니다. */
+  hideLabel?: boolean;
+  className?: string;
 }
 
 /** 제공사별로 묶은 모델 선택 상자. 키가 없는 제공사의 모델은 고를 수 없게 표시합니다. */
-export function ModelSelect({ value, onChange, status, allowAuto = true, label, disabled, id }: Props) {
+export function ModelSelect({ value, onChange, status, allowAuto = true, label, disabled, id, hideLabel, className = '' }: Props) {
   const configured = (p: ProviderId) => status?.providers.find((x) => x.id === p)?.configured ?? false;
   const providers = Object.values(PROVIDERS);
   return (
-    <label className="inline-flex min-w-0 flex-col gap-1 text-[13px] text-muted">
-      <span>{label}</span>
+    <label className={`inline-flex min-w-0 flex-col gap-1 text-[13px] text-muted ${className}`}>
+      <span className={hideLabel ? 'sr-only' : undefined}>{label}</span>
       <select
         id={id}
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
-        className="min-w-0 max-w-full border border-line bg-transparent px-2.5 py-1.5 text-[15px] text-ink disabled:opacity-60"
+        className="select w-full min-w-0"
       >
-        {allowAuto && <option value={AUTO_MODEL_ID}>자동 (실패하면 다른 제공사로 전환)</option>}
+        {allowAuto && <option value={AUTO_MODEL_ID}>자동 선택</option>}
         {providers.map((p) => (
           <optgroup key={p.id} label={configured(p.id) ? p.name : `${p.name} — 키 없음`}>
             {MODELS.filter((m) => m.provider === p.id).map((m) => (

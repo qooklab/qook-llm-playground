@@ -46,7 +46,7 @@ export function ErrorPanel({ message, attempts = [], onRetry, retryLabel = 'ë‹¤ì
         <button
           type="button"
           onClick={onRetry}
-          className="mt-3 rounded-full border border-danger/50 bg-transparent px-3 py-1.5 text-[14px] font-semibold text-danger hover:bg-danger-soft"
+          className="btn mt-3 border-danger text-danger"
         >
           {retryLabel}
         </button>

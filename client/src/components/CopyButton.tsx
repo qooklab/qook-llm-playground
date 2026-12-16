@@ -51,7 +51,7 @@ export function CopyButton({ getText, label = '복사', className = '' }: Props)
         window.clearTimeout(timer.current);
         timer.current = window.setTimeout(() => setState('idle'), 1600);
       }}
-      className={`rounded-full border border-control bg-paper px-3 py-0.5 text-[13px] hover:border-ink ${className}`}
+      className={`btn btn-sm bg-paper ${className}`}
     >
       <span aria-live="polite">{state === 'done' ? '복사됨' : state === 'failed' ? '복사하지 못했습니다' : label}</span>
     </button>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { autoChain, findModel, MODELS, modelDisplayName, type AttemptRecord, type ProviderId } from '@qook/shared';
 import { Answer } from '../components/Answer';
+import { AutoTextarea } from '../components/AutoTextarea';
 import { CopyButton } from '../components/CopyButton';
 import { ErrorPanel } from '../components/ErrorPanel';
 import { ModelSelect } from '../components/ModelSelect';
@@ -19,6 +20,7 @@ import {
 } from '../lib/comparisons';
 import { newConversationId, titleFrom } from '../lib/history';
 import { providerColor } from '../lib/providers';
+import { sound } from '../lib/sound';
 
 type Side = 'left' | 'right';
 const SIDES = ['left', 'right'] as const;
@@ -148,6 +150,7 @@ export function ComparePage({ status }: { status: Status | null }) {
         controller.signal,
       );
       dirtyRef.current = true;
+      sound.play('arrive');
       patch(side, { state: 'done', answer: result.text, route: result.route, elapsedMs: result.elapsedMs, firstTokenMs: result.firstTokenMs });
     } catch (err) {
       dirtyRef.current = true;
@@ -156,6 +159,7 @@ export function ComparePage({ status }: { status: Status | null }) {
         return;
       }
       const e = err instanceof ChatError ? err : new ChatError(String(err), 0);
+      sound.play('error');
       patch(side, { state: 'error', error: { message: e.message, attempts: e.attempts } });
     }
   }
@@ -164,6 +168,7 @@ export function ComparePage({ status }: { status: Status | null }) {
     const question = prompt.trim();
     if (!question || busy) return;
     lastPrompt.current = question;
+    sound.play('send');
     setRecordId(newConversationId());
     setVerdict(undefined);
     setNote('');
@@ -225,7 +230,7 @@ export function ComparePage({ status }: { status: Status | null }) {
           type="button"
           onClick={() => setShowSaved((v) => !v)}
           aria-expanded={showSaved}
-          className="rounded-full border border-control px-3.5 py-1 text-[14px] hover:border-ink"
+          className="btn"
         >
           지난 비교 {saved.length}개
         </button>
@@ -271,7 +276,7 @@ export function ComparePage({ status }: { status: Status | null }) {
                 setExampleId(e.id);
                 setPrompt(e.prompt);
               }}
-              className={`rounded-full border px-3 py-1 text-[14px] disabled:opacity-40 ${e.id === exampleId ? 'border-ink bg-ink text-paper' : 'border-control hover:border-ink'}`}
+              className="btn"
             >
               {e.title}
             </button>
@@ -281,28 +286,40 @@ export function ComparePage({ status }: { status: Status | null }) {
 
         <label className="mt-5 block">
           <span className="text-[13px] text-muted">질문</span>
-          <textarea
+          <AutoTextarea
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            rows={8}
+            rows={3}
+            maxHeight={300}
             placeholder="두 모델에 보낼 질문을 입력하거나, 위의 예제를 고르세요."
-            className="mt-1 w-full resize-y border border-line bg-transparent px-3 py-2 text-[15px] leading-relaxed"
+            className="field mt-1 text-[15px] leading-relaxed"
           />
         </label>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <button type="button" onClick={compare} disabled={!prompt.trim() || busy} data-sound="none" className="btn-primary pl-4">
+            {busy ? '답변 받는 중' : '두 모델에 보내기'}
+            <span className="cta-dot" aria-hidden>
+              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 9 9 3M4.2 3H9v4.8" />
+              </svg>
+            </span>
+          </button>
+          <span className="text-[13px] text-muted">모델은 아래 답변 칸 위에서 고릅니다.</span>
+        </div>
       </section>
-
-      <div className="mt-4 flex flex-wrap items-end gap-3">
-        <ModelSelect label="왼쪽 모델" value={panes.left.model} allowAuto={false} status={status} disabled={busy} onChange={(m) => pickModel('left', m)} />
-        <ModelSelect label="오른쪽 모델" value={panes.right.model} allowAuto={false} status={status} disabled={busy} onChange={(m) => pickModel('right', m)} />
-        <button type="button" onClick={compare} disabled={!prompt.trim() || busy} className="h-[2.4rem] rounded-full bg-ink px-5 font-semibold text-paper disabled:opacity-40">
-          {busy ? '답변 받는 중' : '두 모델에 보내기'}
-        </button>
-      </div>
       {same && <p className="mt-2 text-[14px] text-muted">양쪽에 같은 모델을 골랐습니다. 같은 모델의 답이 매번 어떻게 달라지는지 볼 때 쓰세요.</p>}
 
       <div className="mt-6 grid gap-4 md:grid-cols-2">
         {SIDES.map((side) => (
-          <PaneView key={side} side={side} pane={panes[side]} onRetry={() => runSide(side, panes[side].model, lastPrompt.current)} />
+          <PaneView
+            key={side}
+            side={side}
+            pane={panes[side]}
+            status={status}
+            busy={busy}
+            onPick={(m) => pickModel(side, m)}
+            onRetry={() => runSide(side, panes[side].model, lastPrompt.current)}
+          />
         ))}
       </div>
 
@@ -358,7 +375,7 @@ export function ComparePage({ status }: { status: Status | null }) {
                     dirtyRef.current = true;
                     setVerdict(verdict === value ? undefined : value);
                   }}
-                  className={`rounded-full border px-3 py-1 text-[14px] ${verdict === value ? 'border-ink bg-ink text-paper' : 'border-control hover:border-ink'}`}
+                  className="btn"
                 >
                   {label}
                 </button>
@@ -366,15 +383,15 @@ export function ComparePage({ status }: { status: Status | null }) {
             </div>
             <label className="mt-3 block">
               <span className="text-[13px] text-muted">그렇게 본 이유</span>
-              <textarea
+              <AutoTextarea
                 value={note}
                 onChange={(e) => {
                   dirtyRef.current = true;
                   setNote(e.target.value);
                 }}
-                rows={3}
+                rows={2}
                 placeholder="예: 왼쪽은 날짜를 정확히 바꿨지만 오른쪽은 다음 주 수요일을 그대로 두었다."
-                className="mt-1 w-full resize-y border border-line bg-transparent px-3 py-2 text-[15px]"
+                className="field mt-1 text-[15px]"
               />
             </label>
             <p className="mt-1 text-[12px] text-muted">평가와 메모는 이 비교 결과와 함께 자동으로 저장됩니다.</p>
@@ -385,7 +402,16 @@ export function ComparePage({ status }: { status: Status | null }) {
   );
 }
 
-function PaneView({ side, pane, onRetry }: { side: Side; pane: Pane; onRetry: () => void }) {
+interface PaneProps {
+  side: Side;
+  pane: Pane;
+  status: Status | null;
+  busy: boolean;
+  onPick: (model: string) => void;
+  onRetry: () => void;
+}
+
+function PaneView({ side, pane, status, busy, onPick, onRetry }: PaneProps) {
   const model = MODELS.find((m) => m.id === pane.model);
   return (
     <section
@@ -393,12 +419,22 @@ function PaneView({ side, pane, onRetry }: { side: Side; pane: Pane; onRetry: ()
       className="min-w-0 border border-line bg-transparent p-4"
       style={{ borderTop: `4px solid ${providerColor(model?.provider)}` }}
     >
-      <header className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h2 className="font-semibold">{model ? modelDisplayName(model) : pane.model}</h2>
-        <code className="font-mono text-[12px] text-muted">{model?.upstreamId}</code>
+      {/* 모델을 답변 칸 바로 위에서 골라서, 어느 쪽이 어느 모델인지 한눈에 보이게 합니다. */}
+      <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <h2 className="sr-only">{model ? modelDisplayName(model) : pane.model}</h2>
+        <ModelSelect
+          hideLabel
+          label={side === 'left' ? '왼쪽 모델' : '오른쪽 모델'}
+          value={pane.model}
+          allowAuto={false}
+          status={status}
+          disabled={busy}
+          onChange={onPick}
+        />
+        <span className="text-[12px] text-muted">{side === 'left' ? '왼쪽' : '오른쪽'}</span>
       </header>
       <div className="mt-3">
-        {pane.state === 'idle' && <p className="text-muted">질문을 보내면 이 모델의 답이 여기에 나옵니다.</p>}
+        {pane.state === 'idle' && <p className="text-muted">질문을 보내면 {model ? modelDisplayName(model) : '이 모델'}의 답이 여기에 나옵니다.</p>}
         {pane.state === 'error' && pane.error && (
           <ErrorPanel message={pane.error.message} attempts={pane.error.attempts} onRetry={onRetry} retryLabel="이쪽만 다시 시도" />
         )}

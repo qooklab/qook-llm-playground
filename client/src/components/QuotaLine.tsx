@@ -59,7 +59,7 @@ export function QuotaLine({ provider, quota }: { provider: ProviderId; quota?: Q
     );
   }
   return (
-    <p className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-[12px] text-muted" aria-label={`${info?.name ?? provider} 남은 사용량`}>
+    <p className="nums mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-[12px] text-muted" aria-label={`${info?.name ?? provider} 남은 사용량`}>
       <Item label="오늘 남은 요청" remaining={quota.requestsRemaining} limit={quota.requestsLimit} unit="번" reset={quota.requestsReset} />
       <Item label="1분 동안 남은 토큰" remaining={quota.tokensRemaining} limit={quota.tokensLimit} unit="개" reset={quota.tokensReset} />
     </p>

@@ -4,6 +4,9 @@ import { ComparePage } from './pages/ComparePage';
 import { ModelsPage } from './pages/ModelsPage';
 import { fetchStatus, getAppToken, setAppToken, type Status } from './lib/api';
 import { providerColor } from './lib/providers';
+import { attachSound, sound } from './lib/sound';
+import { IntroLoader } from './components/IntroLoader';
+import { SoundToggle } from './components/SoundToggle';
 
 type Tab = 'chat' | 'compare' | 'models';
 
@@ -22,6 +25,14 @@ export function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
+  // 효과음: 첫 클릭 때 소리를 켤 준비를 하고, 버튼을 누를 때 소리를 냅니다.
+  useEffect(() => attachSound(), []);
+
+  useEffect(() => {
+    const names: Record<Tab, string> = { chat: '채팅', compare: '모델 비교', models: '모델 안내' };
+    document.title = `${names[tab]} | qook LLM`;
+  }, [tab]);
+
   useEffect(() => {
     fetchStatus()
       .then(setStatus)
@@ -29,19 +40,25 @@ export function App() {
   }, []);
 
   const go = (t: Tab) => {
+    if (t !== tab) sound.play('navigate');
     window.location.hash = HASH[t];
     setTab(t);
   };
 
   return (
     <div className="flex min-h-dvh flex-col">
+      <IntroLoader
+        ready={status !== null || statusError !== null}
+        statusText={status ? `서비스 ${status.providers.filter((p) => p.configured).length}곳 연결됨` : '서버에 연결하지 못했습니다'}
+      />
       <header>
-        <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-8 gap-y-2 px-4 pb-2 pt-5">
+        <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-6 gap-y-2 px-4 pb-2 pt-5">
           <a href="#/" onClick={() => go('chat')} aria-label="qook LLM 플레이그라운드 홈" className="flex items-end leading-none">
             <span className="text-[2rem] font-bold tracking-[-0.06em]">qook</span>
             <span aria-hidden className="mb-[3px] ml-[3px] size-[6px] rounded-full bg-accent" />
             <span className="ml-1.5 self-start pt-0.5 text-[0.65rem] font-semibold tracking-[0.1em]">LLM</span>
           </a>
+          <SoundToggle />
           <nav aria-label="화면" className="flex gap-6">
             {(
               [
@@ -54,6 +71,7 @@ export function App() {
                 key={id}
                 type="button"
                 onClick={() => go(id)}
+                data-sound="none"
                 aria-current={tab === id ? 'page' : undefined}
                 className={`relative py-2 text-[14px] ${tab === id ? 'font-semibold text-ink' : 'text-muted hover:text-accent'}`}
               >
@@ -66,6 +84,7 @@ export function App() {
           <button
             type="button"
             onClick={() => go('models')}
+            data-sound="none"
             className="ml-auto flex items-center gap-2 text-[12px] text-muted hover:text-accent"
             aria-label="서비스 연결 상태, 모델 안내 열기"
           >

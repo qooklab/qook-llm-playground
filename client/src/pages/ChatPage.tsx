@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { AUTO_MODEL_ID, findModel, MODELS, PROVIDERS, type AttemptRecord, type ChatMessage } from '@qook/shared';
 import { Answer } from '../components/Answer';
+import { AutoTextarea } from '../components/AutoTextarea';
 import { CopyButton } from '../components/CopyButton';
 import { ErrorPanel } from '../components/ErrorPanel';
 import { HistoryList } from '../components/HistoryList';
 import { ModelSelect } from '../components/ModelSelect';
 import { RouteBadge } from '../components/RouteBadge';
+import { RouteMap } from '../components/RouteMap';
 import { ChatError, streamChat, type RouteInfo, type Status } from '../lib/api';
+import { sound } from '../lib/sound';
 import {
   deleteConversation,
   loadConversations,
@@ -69,6 +72,8 @@ export function ChatPage({ status }: { status: Status | null }) {
   const [conversations, setConversations] = useState<Conversation[]>(loadConversations);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  /** 맨 아래에서 벗어나 있으면 true. "맨 아래로" 버튼을 보여 줍니다. */
+  const [away, setAway] = useState(false);
   /** 새 답변이 끝났을 때만 저장하도록 표시해 둡니다 (지난 대화를 열기만 했을 때는 저장하지 않음). */
   const dirtyRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -82,6 +87,7 @@ export function ChatPage({ status }: { status: Status | null }) {
   useEffect(() => {
     const onScroll = () => {
       stickRef.current = nearBottom();
+      setAway(!stickRef.current);
     };
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
@@ -111,6 +117,13 @@ export function ChatPage({ status }: { status: Status | null }) {
       }),
     );
   }, [turns, busy, conversationId, model, system]);
+
+  function scrollToBottom() {
+    stickRef.current = true;
+    setAway(false);
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    bottomRef.current?.scrollIntoView({ block: 'end', behavior: calm ? 'auto' : 'smooth' });
+  }
 
   function startNew() {
     abortRef.current?.abort();
@@ -163,6 +176,8 @@ export function ChatPage({ status }: { status: Status | null }) {
         controller.signal,
       );
       dirtyRef.current = true;
+      // 다른 서비스로 갈아타서 받은 답은 소리가 다릅니다.
+      sound.play(result.route && result.route.failed.length > 0 ? 'transfer' : 'arrive');
       update(turn.id, { state: 'done', answer: result.text, route: result.route, elapsedMs: result.elapsedMs });
     } catch (err) {
       if (controller.signal.aborted) {
@@ -172,6 +187,7 @@ export function ChatPage({ status }: { status: Status | null }) {
         return;
       }
       const e = err instanceof ChatError ? err : new ChatError(String(err), 0);
+      sound.play('error');
       update(turn.id, { state: 'error', error: { message: e.message, attempts: e.attempts } });
     }
   }
@@ -183,6 +199,7 @@ export function ChatPage({ status }: { status: Status | null }) {
     const prior = turns;
     if (!conversationId) setConversationId(newConversationId());
     stickRef.current = true;
+    sound.play('send');
     setTurns([...prior, turn]);
     setInput('');
     void run(turn, prior);
@@ -208,7 +225,7 @@ export function ChatPage({ status }: { status: Status | null }) {
       onRename={(id, title) => setConversations(renameConversation(id, title))}
     />
   );
-  const pill = 'rounded-full border border-control bg-transparent px-3.5 py-1 text-[14px] hover:border-ink';
+  const pill = 'btn';
 
   return (
     <div className="mx-auto flex w-full max-w-[1200px] flex-1 gap-10 px-4">
@@ -217,7 +234,7 @@ export function ChatPage({ status }: { status: Status | null }) {
         <div className="sticky top-0 max-h-dvh overflow-y-auto pb-6 pt-4">
           <div className="mb-3 flex items-center justify-between gap-2">
             <h2 className="text-[14px] font-semibold">지난 대화 {conversations.length}개</h2>
-            <button type="button" onClick={startNew} disabled={turns.length === 0} className={`${pill} disabled:opacity-40`}>
+            <button type="button" onClick={startNew} disabled={turns.length === 0} className={pill}>
               새 대화
             </button>
           </div>
@@ -249,10 +266,14 @@ export function ChatPage({ status }: { status: Status | null }) {
               <h1 className="text-[clamp(2rem,5vw,3rem)] font-semibold leading-[1.15] tracking-[-0.03em]">
                 무엇이든 한국어로 물어보세요<span className="title-period">.</span>
               </h1>
-              <p className="mt-2 max-w-[56ch] text-muted">
-                자동을 고르면 순위가 높은 모델부터 시도하고, 그 서비스가 실패하거나 답이 늦으면 다른 서비스로 넘어갑니다. 누가 답했는지는 답변 아래에
-                표시됩니다.
-              </p>
+              {status && status.autoChain.length > 0 && (
+                <div className="mt-7">
+                  <RouteMap ids={status.autoChain} animate />
+                  <p className="mt-3 max-w-[60ch] text-[14px] text-muted">
+                    자동 선택은 첫 역부터 시도합니다. 막히거나 답이 늦으면 다음 역으로 갈아타고, 어디서 답했는지는 답변 아래에 남깁니다.
+                  </p>
+                </div>
+              )}
               {noKeys ? (
                 <div className="mt-6">
                   <ErrorPanel
@@ -261,7 +282,7 @@ export function ChatPage({ status }: { status: Status | null }) {
                   />
                 </div>
               ) : (
-                <div className="mt-6 flex flex-col items-start gap-2">
+                <div className="mt-8 flex flex-col items-start gap-2">
                   {STARTERS.map((s) => (
                     <button
                       key={s}
@@ -287,21 +308,22 @@ export function ChatPage({ status }: { status: Status | null }) {
                   ) : (
                     <>
                       <Answer text={t.answer} streaming={t.state === 'streaming'} />
-                      {t.route && <RouteBadge route={t.route} elapsedMs={t.state === 'done' ? t.elapsedMs : undefined} />}
+                      {/* 남은 사용량은 마지막 답변에만 보여 줘서 긴 대화가 지저분해지지 않게 합니다. */}
+                      {t.route && <RouteBadge route={t.route} elapsedMs={t.state === 'done' ? t.elapsedMs : undefined} showQuota={t.id === lastId} />}
                       {t.state === 'done' && (
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
                           <CopyButton label="답변 복사" getText={() => t.answer} />
                           {/* 다시 묻기는 마지막 질문에서만 합니다. 앞의 답을 바꾸면 뒤 대화와 맞지 않게 되기 때문입니다. */}
                           {t.id === lastId && !busy && (
                             <>
-                              <button type="button" onClick={() => retry(t)} className="rounded-full border border-control px-3 py-0.5 text-[13px] hover:border-ink">
+                              <button type="button" onClick={() => retry(t)} className="btn btn-sm">
                                 다시 답변받기
                               </button>
                               <select
                                 value=""
                                 onChange={(e) => e.target.value && retry(t, e.target.value)}
                                 aria-label="다른 모델로 다시 묻기"
-                                className="max-w-full rounded-full border border-control bg-transparent px-3 py-0.5 text-[13px] hover:border-ink"
+                                className="select select-sm"
                               >
                                 <option value="">다른 모델로 다시 묻기</option>
                                 {Object.values(PROVIDERS)
@@ -330,26 +352,25 @@ export function ChatPage({ status }: { status: Status | null }) {
         </div>
 
         <form
-          className="sticky bottom-0 -mx-4 border-t border-ink bg-paper px-4 pb-4 pt-3"
+          className="sticky bottom-0 -mx-4 bg-paper px-4 pb-4 pt-2"
           onSubmit={(e) => {
             e.preventDefault();
             send(input);
           }}
         >
-          <div className="mb-2 flex flex-wrap items-end gap-x-3 gap-y-2">
-            <ModelSelect label="모델" value={model} onChange={setModel} status={status} disabled={busy} />
-            <button type="button" onClick={() => setShowRole((v) => !v)} aria-expanded={showRole} className={`${pill} mb-px`}>
-              역할·말투{system.trim() ? ' 지정됨' : ''}
+          {away && turns.length > 0 && (
+            <button type="button" onClick={scrollToBottom} className="btn btn-sm absolute -top-10 left-1/2 -translate-x-1/2 bg-paper">
+              맨 아래로
             </button>
-          </div>
+          )}
           {showRole && (
-            <div className="mb-3 border border-line p-3">
+            <div className="mb-2 rounded-[14px] border border-line p-3">
               <label htmlFor="role" className="text-[13px] text-muted">
                 이 대화에서 AI가 따를 역할이나 말투를 적어 주세요. 비워 두면 평소대로 답합니다.
               </label>
-              <div className="mt-2 flex flex-wrap gap-2">
+              <div className="mt-2 flex flex-wrap items-center gap-2">
                 {ROLE_PRESETS.map((p) => (
-                  <button key={p.label} type="button" onClick={() => setSystem(p.text)} disabled={busy} className="rounded-full border border-control px-3 py-0.5 text-[13px] hover:border-ink disabled:opacity-50">
+                  <button key={p.label} type="button" onClick={() => setSystem(p.text)} disabled={busy} aria-pressed={system === p.text} className="btn btn-sm">
                     {p.label}
                   </button>
                 ))}
@@ -359,19 +380,20 @@ export function ChatPage({ status }: { status: Status | null }) {
                   </button>
                 )}
               </div>
-              <textarea
+              <AutoTextarea
                 id="role"
                 value={system}
                 onChange={(e) => setSystem(e.target.value)}
-                rows={2}
+                rows={1}
+                maxHeight={140}
                 disabled={busy}
                 placeholder="예: 초등학생도 이해할 수 있게 쉬운 말로 설명해 주세요."
-                className="mt-2 w-full resize-y border border-line bg-transparent px-3 py-2 text-[15px]"
+                className="field mt-2 text-[15px]"
               />
             </div>
           )}
-          <div className="flex items-end gap-2">
-            <textarea
+          <div className="composer">
+            <AutoTextarea
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
@@ -380,20 +402,39 @@ export function ChatPage({ status }: { status: Status | null }) {
                   send(input);
                 }
               }}
-              rows={2}
-              placeholder="메시지 입력 (Enter로 보내기, Shift+Enter로 줄바꿈)"
+              rows={1}
+              maxHeight={220}
+              placeholder="무엇이든 물어보세요"
               aria-label="메시지"
-              className="min-h-[3.25rem] flex-1 resize-y border border-line bg-transparent px-3 py-2 text-[16px]"
             />
-            {busy ? (
-              <button type="button" onClick={() => abortRef.current?.abort()} className="h-[3.25rem] rounded-full border border-ink px-4 font-semibold">
-                중지
+            <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1.5">
+              {/* 좁은 화면에서는 선택 상자가 남는 폭만 차지해서 세 가지가 한 줄에 들어갑니다. */}
+              <ModelSelect hideLabel label="모델" value={model} onChange={setModel} status={status} disabled={busy} className="flex-1 md:flex-none" />
+              <button type="button" onClick={() => setShowRole((v) => !v)} aria-expanded={showRole} className="btn">
+                역할·말투
+                {system.trim() && (
+                  <>
+                    <span aria-hidden className="size-1.5 rounded-full bg-accent" />
+                    <span className="sr-only">지정됨</span>
+                  </>
+                )}
               </button>
-            ) : (
-              <button type="submit" disabled={!input.trim()} className="h-[3.25rem] rounded-full bg-ink px-5 font-semibold text-paper disabled:opacity-40">
-                보내기
-              </button>
-            )}
+              <span className="ml-auto hidden text-[12px] text-muted md:inline">Enter로 보내기, Shift+Enter로 줄바꿈</span>
+              {busy ? (
+                <button type="button" onClick={() => abortRef.current?.abort()} className="btn">
+                  중지
+                </button>
+              ) : (
+                <button type="submit" disabled={!input.trim()} data-sound="none" className="btn-primary pl-4">
+                  보내기
+                  <span className="cta-dot" aria-hidden>
+                    <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 9 9 3M4.2 3H9v4.8" />
+                    </svg>
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
         </form>
       </div>

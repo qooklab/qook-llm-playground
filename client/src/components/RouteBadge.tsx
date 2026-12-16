@@ -15,8 +15,8 @@ function Station({ provider, publicId, failed, note }: { provider: ProviderId; p
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
       <span
         aria-hidden
-        className="inline-block size-3 shrink-0 rounded-full border-[2.5px]"
-        style={{ borderColor: color, background: failed ? 'transparent' : color }}
+        className="inline-block size-[13px] shrink-0 rounded-full border-[3px]"
+        style={{ borderColor: color, background: failed ? 'var(--paper)' : color }}
       />
       <span className={failed ? 'text-muted line-through decoration-1' : 'font-semibold'}>
         {label}
@@ -26,11 +26,18 @@ function Station({ provider, publicId, failed, note }: { provider: ProviderId; p
   );
 }
 
-export function RouteBadge({ route, elapsedMs }: { route: RouteInfo; elapsedMs?: number }) {
+interface BadgeProps {
+  route: RouteInfo;
+  elapsedMs?: number;
+  /** 남은 사용량 줄을 보일지. 대화가 길어질 때는 마지막 답변에만 보여 줍니다. */
+  showQuota?: boolean;
+}
+
+export function RouteBadge({ route, elapsedMs, showQuota = true }: BadgeProps) {
   return (
     <div className="mt-3">
       <RouteLine route={route} elapsedMs={elapsedMs} />
-      <QuotaLine provider={route.provider} quota={route.quota} />
+      {showQuota && <QuotaLine provider={route.provider} quota={route.quota} />}
     </div>
   );
 }
@@ -42,10 +49,15 @@ function RouteLine({ route, elapsedMs }: { route: RouteInfo; elapsedMs?: number 
       {route.failed.map((f, i) => (
         <span key={`${f.publicId}-${i}`} className="inline-flex items-center gap-2">
           <Station provider={f.provider} publicId={f.publicId} failed note={ERROR_CLASS_LABEL[f.errorClass] ?? f.errorClass} />
-          <span className="inline-flex items-center gap-1 text-muted" aria-label="다른 제공사로 전환">
-            <span aria-hidden className="inline-block h-[2px] w-4 bg-line" />
-            <span className="rounded-full border border-line px-1.5 text-[11px] font-semibold">환승</span>
-            <span aria-hidden className="inline-block h-[2px] w-4 bg-line" />
+          {/* 갈아탄 뒤의 선은 다음 역(서비스)의 색입니다. 노선도(RouteMap)와 같은 규칙입니다. */}
+          <span className="inline-flex items-center gap-1 text-muted" aria-label="다른 서비스로 갈아탐">
+            <span aria-hidden className="inline-block h-[3px] w-3 bg-line" />
+            <span className="rounded-full border border-control px-1.5 text-[11px] font-semibold text-ink">환승</span>
+            <span
+              aria-hidden
+              className="inline-block h-[3px] w-5"
+              style={{ background: providerColor(route.failed[i + 1]?.provider ?? route.provider) }}
+            />
           </span>
         </span>
       ))}
