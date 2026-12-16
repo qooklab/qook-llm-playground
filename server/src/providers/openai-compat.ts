@@ -152,6 +152,16 @@ export class OpenAICompatProvider implements ProviderAdapter {
       }
       const content = data?.choices?.[0]?.message?.content;
       if (typeof content !== 'string' || content.length === 0) {
+        // 생각하는 모델(GPT-OSS 등)은 max_tokens를 생각하는 데 다 쓰면 답변이 빈 채로 'length'로 끝납니다.
+        // 제공사 장애가 아니라 요청 값 문제이므로 400으로 알려서 다른 제공사로 넘기지 않습니다.
+        if (data?.choices?.[0]?.finish_reason === 'length') {
+          throw new ProviderError(
+            `max_tokens가 너무 작아 ${this.s.name} 모델이 답을 쓰기 전에 멈췄습니다. max_tokens를 늘리거나 빼고 다시 보내세요.`,
+            this.id,
+            model,
+            400,
+          );
+        }
         throw new ProviderError(`${this.s.name}가 빈 응답을 보냈습니다`, this.id, model, undefined, undefined, 'empty');
       }
       return { response: data, quota: readQuota(res.headers) };

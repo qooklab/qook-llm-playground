@@ -53,6 +53,28 @@ npm start
 - Gemini 무료 한도는 키가 아니라 Google Cloud 프로젝트 단위로 적용되고, 일일 한도는 태평양 시간 자정에 초기화됩니다.
 - Gemini 프로젝트에 결제 계정을 연결하면 무료 한도 안의 사용량도 과금될 수 있습니다. 무료로만 쓰려면 결제를 연결하지 마세요.
 
+## Render에 배포해서 휴대폰으로 쓰기
+
+컴퓨터를 켜 두지 않아도 휴대폰에서 쓸 수 있도록 [Render](https://render.com) 무료 플랜에 올리는 방법입니다. 설정은 저장소의 [`render.yaml`](render.yaml)에 들어 있어서 몇 번만 누르면 됩니다.
+
+1. https://render.com 에 GitHub 계정으로 가입합니다. 신용카드는 필요 없습니다.
+2. 대시보드에서 **New → Blueprint**를 누릅니다.
+3. 이 저장소(`qook-llm-playground`) 옆의 **Connect**를 누릅니다. 저장소가 안 보이면 GitHub 권한 설정에서 이 저장소에 접근을 허용하세요.
+4. 이름을 정하고 브랜치는 `main`을 고릅니다.
+5. API 키 입력 칸이 나오면 `GROQ_API_KEY`와 `GEMINI_API_KEY`를 넣습니다. 하나만 넣어도 됩니다. **이 칸은 처음 만들 때만 나옵니다.** 나중에 키를 바꾸려면 서비스의 **Environment** 탭에서 바꾸세요.
+6. **Deploy Blueprint**를 누르고 몇 분 기다립니다.
+7. 배포가 끝나면 서비스의 **Environment** 탭에서 `APP_TOKEN` 값을 복사해 둡니다. Render가 무작위로 만든 접속 토큰입니다.
+8. 휴대폰에서 서비스 주소(`https://<이름>.onrender.com`)를 열고, 화면 위쪽 **접속 토큰** 칸에 `APP_TOKEN` 값을 붙여 넣습니다. 한 번 넣으면 그 휴대폰 브라우저가 기억합니다.
+9. 브라우저 메뉴의 **홈 화면에 추가**를 누르면 앱처럼 쓸 수 있습니다.
+
+알아 둘 점
+
+- **15분 동안 아무도 접속하지 않으면 서버가 잠듭니다.** 다음 접속 때 깨어나는 데 1분쯤 걸리고, 그 뒤로는 빠릅니다([Render 무료 플랜](https://render.com/docs/free)).
+- 무료 서버 시간은 한 달에 750시간이라 서버 하나는 한 달 내내 켜 둘 수 있습니다. 잠들어 있는 시간은 세지 않습니다.
+- GitHub `main` 브랜치에 커밋을 올리면 Render가 알아서 다시 배포합니다.
+- 주소가 인터넷에 공개되므로 `APP_TOKEN`은 다른 사람에게 알려 주지 마세요. 토큰이 새었다면 Environment 탭에서 값을 바꾸면 이전 토큰은 더 이상 쓸 수 없습니다.
+- 서버는 `HOST`가 `127.0.0.1`이 아닌데 `APP_TOKEN`이 비어 있으면 아예 켜지지 않습니다. 실수로 토큰 없이 공개되는 것을 막기 위해서입니다.
+
 ## 지원 모델
 
 2026-12-05에 공식 문서([Groq Models](https://console.groq.com/docs/models), [Gemini Models](https://ai.google.dev/gemini-api/docs/models))와 무료 계정의 `GET /models` 응답으로 확인한 모델입니다. 목록은 [`shared/src/catalog.ts`](shared/src/catalog.ts) 한 곳에서 관리합니다. 제공사가 모델을 바꾸면 이 파일만 고치면 됩니다.
@@ -129,7 +151,7 @@ X-Fallback-Trail: gemini/gemini-3.8-flash=rate_limit
 | `GROQ_API_KEY` | (없음) | Groq API 키 |
 | `GEMINI_API_KEY` | (없음) | Gemini API 키 |
 | `API_PORT` | `3001` | API 서버 포트. 호스팅 환경이 정하는 `PORT`와 섞이지 않도록 이름을 따로 씁니다. |
-| `HOST` | `127.0.0.1` | 내 컴퓨터에서만 접속할 수 있게 묶습니다. 다른 기기에서 접속하려면 `0.0.0.0`으로 바꾸고 `APP_TOKEN`도 설정하세요. |
+| `HOST` | `127.0.0.1` | 내 컴퓨터에서만 접속할 수 있게 묶습니다. 다른 기기에서 접속하려면 `0.0.0.0`으로 바꾸고 `APP_TOKEN`도 설정하세요. `APP_TOKEN` 없이 바꾸면 서버가 켜지지 않습니다. |
 | `APP_TOKEN` | (없음) | 값을 넣으면 `/v1`에 `Authorization: Bearer <값>`이 필요합니다. 웹 화면에는 토큰 입력 칸이 나타납니다. |
 | `UPSTREAM_TIMEOUT_MS` | `30000` | 제공사 요청 하나의 제한 시간 |
 

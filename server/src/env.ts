@@ -38,3 +38,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     upstreamTimeoutMs: Number(env.UPSTREAM_TIMEOUT_MS) || 30_000,
   };
 }
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+
+/**
+ * 내 컴퓨터 밖에서 접속할 수 있게 열었는데(HOST=0.0.0.0 등) APP_TOKEN이 없으면
+ * 주소를 아는 누구나 내 API 키로 AI를 쓸 수 있습니다. 그런 설정이면 오류 메시지를 돌려줍니다.
+ */
+export function exposureProblem(config: AppConfig): string | undefined {
+  if (LOOPBACK_HOSTS.has(config.host) || config.appToken) return undefined;
+  return (
+    `외부에 공개하는 설정(HOST=${config.host})에는 APP_TOKEN이 꼭 필요합니다. ` +
+    '토큰 없이 공개하면 주소를 아는 누구나 내 API 키를 쓸 수 있습니다. ' +
+    '.env(또는 호스팅 서비스의 환경변수)에 APP_TOKEN을 넣거나, HOST를 127.0.0.1로 되돌리세요.'
+  );
+}

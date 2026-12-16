@@ -1,9 +1,15 @@
 import path from 'node:path';
 import { PROVIDERS } from '@qook/shared';
 import { createApp } from './app.js';
-import { loadConfig, REPO_ROOT } from './env.js';
+import { exposureProblem, loadConfig, REPO_ROOT } from './env.js';
 
 const config = loadConfig();
+
+const problem = exposureProblem(config);
+if (problem) {
+  console.error(`서버를 시작하지 않았습니다. ${problem}`);
+  process.exit(1);
+}
 const { app, registry } = createApp(config, { clientDist: path.join(REPO_ROOT, 'client', 'dist') });
 
 app.listen(config.port, config.host, () => {

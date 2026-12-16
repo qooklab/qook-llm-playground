@@ -142,6 +142,11 @@ export async function streamChat(
     } catch {
       /* JSON이 아니면 기본 메시지 사용 */
     }
+    if (res.status === 401) {
+      message = token
+        ? '접속 토큰이 맞지 않습니다. 화면 위쪽 "접속 토큰" 칸의 값을 서버의 APP_TOKEN과 똑같이 넣어 주세요.'
+        : '이 서버는 접속 토큰이 필요합니다. 화면 위쪽 "접속 토큰" 칸에 서버의 APP_TOKEN 값을 넣어 주세요.';
+    }
     throw new ChatError(message, res.status, attempts);
   }
 

@@ -158,6 +158,23 @@ describe('POST /v1/chat/completions', () => {
     expect(calls[0].provider).toBe('groq');
   });
 
+  it('max_tokens를 생각하는 데 다 써서 답이 비면(finish_reason=length) 장애가 아니라 400으로 알려 준다', async () => {
+    const { post, calls } = await start(BOTH, (_p, m) => ({
+      status: 200,
+      body: {
+        id: 'x',
+        object: 'chat.completion',
+        created: 1,
+        model: m,
+        choices: [{ index: 0, message: { role: 'assistant', content: '' }, finish_reason: 'length' }],
+      },
+    }));
+    const res = await post({ messages: msgs, max_tokens: 40 });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toContain('max_tokens');
+    expect(calls).toHaveLength(1);
+  });
+
   it('400은 요청 문제이므로 auto에서도 바로 돌려준다', async () => {
     const { post, calls } = await start(BOTH, () => ({ status: 400, body: { error: { message: 'bad' } } }));
     const res = await post({ messages: msgs });
