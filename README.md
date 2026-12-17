@@ -111,6 +111,8 @@ npm start
 
 사진을 읽는 모델은 Cohere Command A+, Groq Qwen 3.8, Gemini 세 모델, OpenRouter Gemma 4입니다. 2026-12-18에 실제 키로 사진을 보내 확인했고, Gemini 3.6 Flash와 Gemma 4는 그날 답을 받지 못해 문서와 OpenRouter 목록을 따랐습니다. 사진이 있는 질문의 자동 순서는 Command A+, Gemini 3.5 Flash-Lite, Gemini 3.8 Flash입니다. 녹음을 글자로 바꿀 때는 Groq의 `whisper-large-v3-turbo`를 씁니다.
 
+사진과 음성에 관한 공식 문서: [Cohere 사진 입력](https://docs.cohere.com/docs/image-inputs), [Groq 사진 입력](https://console.groq.com/docs/vision), [Gemini 사진 이해](https://ai.google.dev/gemini-api/docs/image-understanding), [Groq 음성 인식](https://console.groq.com/docs/speech-to-text)
+
 Gemini는 무료 등급이 있는 안정판 모델만 넣었습니다. Groq의 Llama 모델은 문서에 프로덕션으로 나오지만 일반 무료 계정에서는 쓸 수 없어(호출하면 404) 뺐습니다. 미리보기 모델인 Qwen은 예고 없이 사라질 수 있어 자동 모드에는 넣지 않고 직접 선택만 할 수 있게 했습니다.
 
 내 키로 어떤 모델을 쓸 수 있는지는 아래처럼 확인할 수 있습니다.

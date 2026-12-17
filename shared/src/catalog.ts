@@ -5,6 +5,10 @@
 //   Gemini: https://ai.google.dev/gemini-api/docs/models (무료 등급이 있는 안정판만 사용)
 //   Cohere: https://docs.cohere.com/docs/models
 //   OpenRouter: https://openrouter.ai/models?max_price=0
+// 사진 입력 문서 (2026-12-18 확인):
+//   Cohere: https://docs.cohere.com/docs/image-inputs
+//   Groq:   https://console.groq.com/docs/vision
+//   Gemini: https://ai.google.dev/gemini-api/docs/image-understanding
 // 무료 한도는 계정마다 다르며 문서에 표로 나오지 않습니다. 콘솔에서 확인하세요.
 //   Groq:   https://console.groq.com/settings/limits
 //   Gemini: https://aistudio.google.com/rate-limit
