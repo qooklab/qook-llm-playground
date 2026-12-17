@@ -6,9 +6,18 @@ export type ProviderId = 'groq' | 'gemini' | 'openrouter' | 'cohere';
 
 export type ChatRole = 'system' | 'user' | 'assistant';
 
+/** 메시지 내용의 한 조각. 사진은 화면에서 줄인 파일을 data: 주소로 담아 보냅니다. */
+export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+
 export interface ChatMessage {
   role: ChatRole;
-  content: string;
+  /** 글만 있으면 문자열, 사진이 있으면 조각 목록 */
+  content: string | ContentPart[];
+}
+
+/** 메시지 중에 사진이 하나라도 있는지 */
+export function hasImages(messages: ChatMessage[]): boolean {
+  return messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url'));
 }
 
 export interface ChatCompletionRequest {
@@ -148,4 +157,11 @@ export interface ModelCheckResponse {
 export interface StatusResponse {
   providers: ProviderStatus[];
   autoChain: string[];
+  /** 서버가 녹음을 글자로 바꿔 줄 수 있는지 (Groq 키가 있을 때) */
+  speech: boolean;
+}
+
+/** POST /v1/audio/transcriptions 응답 */
+export interface TranscriptionResponse {
+  text: string;
 }

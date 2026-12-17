@@ -213,6 +213,25 @@ export async function streamChat(
   return { text, route, elapsedMs: performance.now() - started, firstTokenMs };
 }
 
+/** 녹음을 서버로 보내 글자로 바꿉니다. 실패하면 화면에 보여 줄 문장을 담은 Error를 던집니다. */
+export async function transcribe(audio: Blob): Promise<string> {
+  const token = getAppToken();
+  let res: Response;
+  try {
+    res = await fetch('/v1/audio/transcriptions?language=ko', {
+      method: 'POST',
+      headers: { 'content-type': audio.type || 'audio/webm', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: audio,
+    });
+  } catch {
+    throw new Error('서버에 연결하지 못했습니다. 서버가 켜져 있는지 확인하세요.');
+  }
+  if (res.status === 401) throw new Error('음성 인식을 쓰려면 화면 위쪽 "접속 토큰" 칸에 서버의 APP_TOKEN 값을 넣어 주세요.');
+  const body = (await res.json().catch(() => null)) as { text?: string; error?: { message?: string } } | null;
+  if (!res.ok) throw new Error(body?.error?.message ?? `녹음을 글자로 바꾸지 못했습니다 (${res.status})`);
+  return (body?.text ?? '').trim();
+}
+
 export const ERROR_CLASS_LABEL: Record<string, string> = {
   rate_limit: '한도 초과',
   auth: '키 오류',

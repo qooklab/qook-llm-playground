@@ -177,6 +177,35 @@ body {
   border-color: var(--ink);
   color: var(--paper);
 }
+/* 그림만 있는 둥근 버튼 (사진 붙이기, 마이크) */
+.btn-icon {
+  width: 2.125rem;
+  padding: 0;
+  flex: none;
+}
+.btn-icon svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+/* 듣는 중 표시: 빨간 점이 천천히 깜빡입니다. */
+.rec-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 999px;
+  background: var(--accent);
+  animation: rec-pulse 1.1s ease-in-out infinite;
+}
+@keyframes rec-pulse {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rec-dot {
+    animation: none;
+  }
+}
 .btn-sm {
   min-height: 1.75rem;
   padding: 0.1rem 0.7rem;

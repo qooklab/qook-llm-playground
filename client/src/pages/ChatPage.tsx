@@ -9,7 +9,9 @@ import { ModelSelect } from '../components/ModelSelect';
 import { RouteBadge } from '../components/RouteBadge';
 import { RouteMap } from '../components/RouteMap';
 import { ChatError, streamChat, type RouteInfo, type Status } from '../lib/api';
+import { MAX_IMAGES_PER_QUESTION, MAX_IMAGES_PER_REQUEST, shrinkImage } from '../lib/images';
 import { sound } from '../lib/sound';
+import { useVoice } from '../lib/voice';
 import {
   deleteConversation,
   loadConversations,
@@ -24,6 +26,10 @@ interface Turn {
   id: number;
   question: string;
   answer: string;
+  /** 질문에 붙인 사진 (줄인 JPEG의 data: 주소). 이 화면이 열려 있는 동안만 갖고 있습니다. */
+  images?: string[];
+  /** 저장된 대화에서 불러온 경우: 사진은 없고 몇 장이었는지만 압니다. */
+  imageCount?: number;
   /** 이 질문을 보낼 때 고른 모델 (재시도할 때 같은 모델로 보냄) */
   model: string;
   state: 'streaming' | 'done' | 'error';
@@ -48,17 +54,36 @@ const ROLE_PRESETS = [
   { label: '꼼꼼한 검토자', text: '제 글이나 생각에서 빈틈과 반대 의견을 먼저 짚어 주세요. 칭찬은 생략해도 됩니다.' },
 ];
 
-/** 이전 대화를 OpenAI 메시지 형식으로 바꿉니다. 실패한 턴은 빼고 보냅니다. */
-function history(turns: Turn[]): ChatMessage[] {
-  return turns.flatMap((t) =>
-    t.state === 'done'
-      ? [
-          { role: 'user' as const, content: t.question },
-          { role: 'assistant' as const, content: t.answer },
-        ]
-      : [],
-  );
+const IMAGE_ONLY_QUESTION = '이 사진을 설명해 주세요.';
+
+function userContent(question: string, images: string[]): ChatMessage['content'] {
+  if (images.length === 0) return question;
+  return [{ type: 'text', text: question }, ...images.map((url) => ({ type: 'image_url' as const, image_url: { url } }))];
 }
+
+/**
+ * 이전 대화와 이번 질문을 OpenAI 메시지 형식으로 바꿉니다. 실패한 턴은 빼고 보냅니다.
+ * 앞에서 붙인 사진도 다시 보내야 이어서 물을 수 있습니다. 한 번에 보낼 수 있는 수를 넘으면 오래된 사진부터 뺍니다.
+ */
+function buildMessages(prior: Turn[], turn: Turn): ChatMessage[] {
+  let budget = MAX_IMAGES_PER_REQUEST - (turn.images?.length ?? 0);
+  const done = prior.filter((t) => t.state === 'done');
+  const kept = new Map<number, string[]>();
+  for (const t of [...done].reverse()) {
+    const images = (t.images ?? []).slice(0, Math.max(0, budget));
+    budget -= images.length;
+    kept.set(t.id, images);
+  }
+  return [
+    ...done.flatMap((t) => [
+      { role: 'user' as const, content: userContent(t.question, kept.get(t.id) ?? []) },
+      { role: 'assistant' as const, content: t.answer },
+    ]),
+    { role: 'user', content: userContent(turn.question, turn.images ?? []) },
+  ];
+}
+
+const readsImages = (modelId: string) => modelId === AUTO_MODEL_ID || Boolean(findModel(modelId)?.vision);
 
 /** 화면이 맨 아래 근처에 있는지. 답변이 나오는 동안 이때만 따라 내려갑니다. */
 const nearBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
@@ -68,6 +93,20 @@ export function ChatPage({ status }: { status: Status | null }) {
   const [system, setSystem] = useState('');
   const [showRole, setShowRole] = useState(false);
   const [input, setInput] = useState('');
+  /** 보내기 전에 붙여 둔 사진 */
+  const [attachments, setAttachments] = useState<string[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  /** 마이크를 누른 순간의 입력 칸 내용. 들은 말을 그 뒤에 이어 붙입니다. */
+  const voiceBaseRef = useRef('');
+  const voice = useVoice({
+    serverSpeech: status?.speech ?? false,
+    onResult: (text, final) => {
+      const joined = voiceBaseRef.current ? `${voiceBaseRef.current} ${text}` : text;
+      setInput(joined);
+      if (final) voiceBaseRef.current = joined;
+    },
+  });
   const [turns, setTurns] = useState<Turn[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>(loadConversations);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -113,7 +152,16 @@ export function ChatPage({ status }: { status: Status | null }) {
         updatedAt: Date.now(),
         model,
         system: system.trim() || undefined,
-        turns: done.map(({ id, question, answer, model: m, route, elapsedMs }) => ({ id, question, answer, model: m, route, elapsedMs })),
+        // 사진은 용량이 커서 저장하지 않고, 몇 장이었는지만 남깁니다.
+        turns: done.map(({ id, question, answer, images, imageCount, model: m, route, elapsedMs }) => ({
+          id,
+          question,
+          answer,
+          imageCount: images?.length || imageCount || undefined,
+          model: m,
+          route,
+          elapsedMs,
+        })),
       }),
     );
   }, [turns, busy, conversationId, model, system]);
@@ -132,6 +180,23 @@ export function ChatPage({ status }: { status: Status | null }) {
     setSystem('');
     setShowRole(false);
     setShowHistory(false);
+    setAttachments([]);
+    setAttachError(null);
+  }
+
+  /** 고른 파일이나 붙여넣은 사진을 줄여서 붙입니다. */
+  async function addImages(files: Iterable<File>) {
+    setAttachError(null);
+    const room = MAX_IMAGES_PER_QUESTION - attachments.length;
+    const list = [...files].filter((f) => f.type.startsWith('image/'));
+    if (list.length === 0) return;
+    if (list.length > room) setAttachError(`사진은 질문 하나에 ${MAX_IMAGES_PER_QUESTION}장까지 붙일 수 있습니다.`);
+    try {
+      const urls = await Promise.all(list.slice(0, Math.max(0, room)).map(shrinkImage));
+      setAttachments((prev) => [...prev, ...urls].slice(0, MAX_IMAGES_PER_QUESTION));
+    } catch (err) {
+      setAttachError(err instanceof Error ? err.message : '사진을 붙이지 못했습니다.');
+    }
   }
 
   function openConversation(c: Conversation) {
@@ -142,6 +207,8 @@ export function ChatPage({ status }: { status: Status | null }) {
     setModel(c.model === AUTO_MODEL_ID || findModel(c.model) ? c.model : AUTO_MODEL_ID);
     setSystem(c.system ?? '');
     setShowHistory(false);
+    setAttachments([]);
+    setAttachError(null);
     stickRef.current = true;
   }
 
@@ -160,11 +227,7 @@ export function ChatPage({ status }: { status: Status | null }) {
     const controller = new AbortController();
     abortRef.current = controller;
     const role = system.trim();
-    const messages: ChatMessage[] = [
-      ...(role ? [{ role: 'system' as const, content: role }] : []),
-      ...history(prior),
-      { role: 'user', content: turn.question },
-    ];
+    const messages: ChatMessage[] = [...(role ? [{ role: 'system' as const, content: role }] : []), ...buildMessages(prior, turn)];
     try {
       const result = await streamChat(
         turn.model,
@@ -193,15 +256,29 @@ export function ChatPage({ status }: { status: Status | null }) {
   }
 
   function send(text: string) {
-    const question = text.trim();
+    const images = attachments;
+    // 사진만 보내면 설명을 부탁하는 문장을 대신 넣습니다.
+    const question = text.trim() || (images.length > 0 ? IMAGE_ONLY_QUESTION : '');
     if (!question || busy) return;
-    const turn: Turn = { id: nextId++, question, answer: '', model, state: 'streaming' };
+    // 대화에 사진이 있는데 고른 모델이 사진을 못 읽으면 자동 선택으로 보냅니다.
+    const withImages = images.length > 0 || turns.some((t) => t.state === 'done' && t.images?.length);
+    const turn: Turn = {
+      id: nextId++,
+      question,
+      answer: '',
+      images: images.length > 0 ? images : undefined,
+      model: withImages && !readsImages(model) ? AUTO_MODEL_ID : model,
+      state: 'streaming',
+    };
     const prior = turns;
     if (!conversationId) setConversationId(newConversationId());
     stickRef.current = true;
     sound.play('send');
     setTurns([...prior, turn]);
     setInput('');
+    setAttachments([]);
+    setAttachError(null);
+    voiceBaseRef.current = '';
     void run(turn, prior);
   }
 
@@ -215,6 +292,10 @@ export function ChatPage({ status }: { status: Status | null }) {
   }
 
   const lastId = turns[turns.length - 1]?.id;
+  /** 지금 대화에 사진이 있는지. 있으면 사진을 읽는 모델만 쓸 수 있습니다. */
+  const conversationHasImages = attachments.length > 0 || turns.some((t) => t.state === 'done' && t.images?.length);
+  const modelSwitched = conversationHasImages && !readsImages(model);
+  const notice = attachError ?? voice.error;
   const historyList = (
     <HistoryList
       conversations={conversations}
@@ -301,6 +382,18 @@ export function ChatPage({ status }: { status: Status | null }) {
           <ol className="space-y-8">
             {turns.map((t) => (
               <li key={t.id}>
+                {t.images && t.images.length > 0 && (
+                  <ul className="mb-1.5 ml-auto flex w-fit max-w-[85%] flex-wrap justify-end gap-1.5">
+                    {t.images.map((src, i) => (
+                      <li key={i}>
+                        <img src={src} alt={`붙인 사진 ${i + 1}`} className="max-h-48 max-w-full rounded-[12px] border border-line object-contain" />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {!t.images && t.imageCount ? (
+                  <p className="mb-1 text-right text-[12px] text-muted">사진 {t.imageCount}장을 붙였던 질문입니다. 사진은 저장되지 않습니다.</p>
+                ) : null}
                 <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-[20px] rounded-br-[4px] bg-ink px-4 py-2.5 text-paper">{t.question}</p>
                 <div className="mt-4">
                   {t.state === 'error' && t.error ? (
@@ -330,9 +423,11 @@ export function ChatPage({ status }: { status: Status | null }) {
                                   .filter((p) => configured(p.id))
                                   .map((p) => (
                                     <optgroup key={p.id} label={p.name}>
+                                      {/* 사진이 있는 대화에서는 사진을 읽는 모델만 고를 수 있습니다. */}
                                       {MODELS.filter((m) => m.provider === p.id).map((m) => (
-                                        <option key={m.id} value={m.id}>
+                                        <option key={m.id} value={m.id} disabled={conversationHasImages && !m.vision}>
                                           {m.label}
+                                          {conversationHasImages && !m.vision ? ' (사진 못 읽음)' : ''}
                                         </option>
                                       ))}
                                     </optgroup>
@@ -392,10 +487,50 @@ export function ChatPage({ status }: { status: Status | null }) {
               />
             </div>
           )}
+          {(notice || modelSwitched) && (
+            <p role="status" className="mb-1.5 px-1 text-[13px] text-muted">
+              {notice ?? `고른 모델(${findModel(model)?.label ?? model})은 사진을 읽지 못해서, 이 대화에서는 자동 선택으로 보냅니다.`}
+            </p>
+          )}
           <div className="composer">
+            {attachments.length > 0 && (
+              <ul className="flex flex-wrap gap-2 px-3 pt-3">
+                {attachments.map((src, i) => (
+                  <li key={i} className="relative">
+                    <img src={src} alt={`붙일 사진 ${i + 1}`} className="size-16 rounded-[10px] border border-line object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => setAttachments((prev) => prev.filter((_, j) => j !== i))}
+                      aria-label={`사진 ${i + 1} 빼기`}
+                      className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full bg-ink text-[12px] leading-none text-paper"
+                    >
+                      <span aria-hidden>×</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              onChange={(e) => {
+                if (e.target.files) void addImages(e.target.files);
+                // 같은 파일을 다시 골라도 반응하도록 비웁니다.
+                e.target.value = '';
+              }}
+            />
             <AutoTextarea
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              onPaste={(e) => {
+                const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
+                if (files.length === 0) return;
+                e.preventDefault();
+                void addImages(files);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
@@ -404,12 +539,12 @@ export function ChatPage({ status }: { status: Status | null }) {
               }}
               rows={1}
               maxHeight={220}
-              placeholder="무엇이든 물어보세요"
+              placeholder={voice.state === 'listening' ? '듣고 있습니다. 말씀하세요.' : voice.state === 'transcribing' ? '글자로 바꾸는 중입니다.' : '무엇이든 물어보세요'}
               aria-label="메시지"
             />
-            <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1.5">
-              {/* 좁은 화면에서는 선택 상자가 남는 폭만 차지해서 세 가지가 한 줄에 들어갑니다. */}
-              <ModelSelect hideLabel label="모델" value={model} onChange={setModel} status={status} disabled={busy} className="flex-1 md:flex-none" />
+            <div className="flex flex-wrap items-center gap-2 px-2.5 pb-2.5 pt-1.5 md:flex-nowrap">
+              {/* 좁은 화면에서는 선택 상자가 한 줄을 다 쓰고, 버튼들은 그 아랫줄에 놓입니다. */}
+              <ModelSelect hideLabel label="모델" value={model} onChange={setModel} status={status} disabled={busy} className="basis-full md:shrink md:basis-auto" />
               <button type="button" onClick={() => setShowRole((v) => !v)} aria-expanded={showRole} className="btn">
                 역할·말투
                 {system.trim() && (
@@ -419,13 +554,52 @@ export function ChatPage({ status }: { status: Status | null }) {
                   </>
                 )}
               </button>
-              <span className="ml-auto hidden text-[12px] text-muted md:inline">Enter로 보내기, Shift+Enter로 줄바꿈</span>
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                disabled={busy || attachments.length >= MAX_IMAGES_PER_QUESTION}
+                aria-label="사진 붙이기"
+                title="사진 붙이기"
+                className="btn btn-icon"
+              >
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <rect x="2.5" y="4" width="15" height="12" rx="2" />
+                  <circle cx="7" cy="8.5" r="1.3" />
+                  <path d="m3 14.5 4-4 3 3 2.5-2.5 4.5 4.5" />
+                </svg>
+              </button>
+              {voice.available && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (voice.state === 'idle') voiceBaseRef.current = input.trim();
+                    voice.toggle();
+                  }}
+                  disabled={busy || voice.state === 'transcribing'}
+                  // 누르는 소리가 녹음에 섞이지 않도록 이 버튼은 소리를 내지 않습니다.
+                  data-sound="none"
+                  aria-pressed={voice.state === 'listening'}
+                  aria-label={voice.state === 'listening' ? '듣기 멈추기' : '말로 입력하기'}
+                  title={voice.state === 'listening' ? '듣기 멈추기' : '말로 입력하기'}
+                  className="btn btn-icon"
+                >
+                  {voice.state === 'listening' ? (
+                    <span className="rec-dot" aria-hidden />
+                  ) : (
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <rect x="7.5" y="2.5" width="5" height="9" rx="2.5" />
+                      <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5" />
+                    </svg>
+                  )}
+                </button>
+              )}
+              <span className="ml-auto hidden min-w-0 truncate text-[12px] text-muted lg:inline">Enter로 보내기, Shift+Enter로 줄바꿈</span>
               {busy ? (
-                <button type="button" onClick={() => abortRef.current?.abort()} className="btn">
+                <button type="button" onClick={() => abortRef.current?.abort()} className="btn ml-auto lg:ml-0">
                   중지
                 </button>
               ) : (
-                <button type="submit" disabled={!input.trim()} data-sound="none" className="btn-primary pl-4">
+                <button type="submit" disabled={!input.trim() && attachments.length === 0} data-sound="none" className="btn-primary ml-auto pl-4 lg:ml-0">
                   보내기
                   <span className="cta-dot" aria-hidden>
                     <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">

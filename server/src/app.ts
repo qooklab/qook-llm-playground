@@ -8,6 +8,7 @@ import type { FetchLike } from './providers/openai-compat.js';
 import { CooldownTracker } from './router.js';
 import { chatRouter, errorBody } from './routes/chat.js';
 import { modelsRouter, statusRouter } from './routes/models.js';
+import { speechRouter } from './routes/speech.js';
 import { usageRouter } from './routes/usage.js';
 import { UsageTracker } from './usage.js';
 
@@ -39,7 +40,9 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): AppHandle {
   const app = express();
 
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '1mb' }));
+  // 사진은 화면에서 줄여 보내도 한 장에 수백 KB라, 본문 크기를 넉넉히 받습니다.
+  // 토큰이 필요한 서버에서는 /v1의 본문을 토큰 확인 뒤에 읽으므로, 모르는 사람이 큰 본문을 밀어 넣지 못합니다.
+  const json = express.json({ limit: '12mb' });
 
   // (선택) APP_TOKEN이 있으면 /v1에 Bearer 인증을 요구합니다.
   const requireToken = (req: Request, res: Response, next: NextFunction) => {
@@ -50,7 +53,7 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): AppHandle {
     res.status(401).json(errorBody('APP_TOKEN이 필요합니다. Authorization: Bearer <토큰> 헤더를 보내세요.', 'authentication_error', 'invalid_app_token'));
   };
 
-  app.use('/v1', requireToken, chatRouter(registry, cooldowns, usage, { firstTokenTimeoutMs: config.firstTokenTimeoutMs, autoOrder: config.autoOrder }), modelsRouter(registry));
+  app.use('/v1', requireToken, speechRouter(config, deps.fetch), json, chatRouter(registry, cooldowns, usage, { firstTokenTimeoutMs: config.firstTokenTimeoutMs, autoOrder: config.autoOrder }), modelsRouter(registry));
   // 사용량은 내 계정 정보이므로 토큰이 있어야 볼 수 있습니다.
   app.use('/api/usage', requireToken, usageRouter(config, registry, usage, deps.fetch));
   app.use('/api', statusRouter(registry, Boolean(config.appToken), config.autoOrder));
@@ -69,6 +72,10 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): AppHandle {
   // JSON 파싱 실패 등
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     const status = (err as { status?: number })?.status;
+    if (status === 413) {
+      res.status(413).json(errorBody('요청이 너무 큽니다. 사진 수를 줄이거나 녹음을 짧게 해 주세요.', 'invalid_request_error', 'too_large'));
+      return;
+    }
     if (status === 400) {
       res.status(400).json(errorBody('요청 본문이 올바른 JSON이 아닙니다.', 'invalid_request_error'));
       return;

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { AUTO_MODEL_ID, MODELS, PROVIDERS, type StatusResponse } from '@qook/shared';
+import { AUTO_MODEL_ID, MODELS, PROVIDERS, SPEECH_MODEL, type StatusResponse } from '@qook/shared';
 import { resolveAutoChain } from '../router.js';
 import type { ProviderRegistry } from '../providers/index.js';
 
@@ -36,6 +36,7 @@ export function statusRouter(registry: ProviderRegistry, authRequired: boolean, 
       autoChain: resolveAutoChain(autoOrder)
         .filter((m) => registry.has(m.provider))
         .map((m) => m.id),
+      speech: registry.has(SPEECH_MODEL.provider),
       authRequired,
     };
     res.json(body);

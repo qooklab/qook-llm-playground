@@ -5,7 +5,7 @@
 
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import type { ApiErrorBody, ChatCompletionResponse, RoutedVia } from '@qook/shared';
+import { hasImages, type ApiErrorBody, type ChatCompletionResponse, type RoutedVia } from '@qook/shared';
 import { FallbackExhaustedError, runWithFallback } from '../fallback.js';
 import { safeHeaderValue } from '../lib/freellmapi-adapted.js';
 import type { ProviderRegistry } from '../providers/index.js';
@@ -13,16 +13,35 @@ import { planRoute, RouteError, type CooldownTracker } from '../router.js';
 import type { UsageTracker } from '../usage.js';
 import { findModel } from '@qook/shared';
 
+/** 한 번에 보낼 수 있는 사진 수 (대화에 쌓인 것 포함) */
+export const MAX_IMAGES = 8;
+// 사진은 화면에서 줄인 파일 자체(data: 주소)만 받습니다. 인터넷 주소는 받지 않아서,
+// 서버나 제공사가 남이 준 주소에 접속하는 일이 없습니다.
+const IMAGE_DATA_URL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+
+const contentPart = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('text'), text: z.string() }),
+  z.object({
+    type: z.literal('image_url'),
+    image_url: z.object({ url: z.string().regex(IMAGE_DATA_URL, '사진은 data:image/...;base64 형식(png, jpeg, webp, gif)만 받습니다.') }),
+  }),
+]);
+
 const chatSchema = z.object({
   model: z.string().trim().min(1).optional(),
   messages: z
     .array(
       z.object({
         role: z.enum(['system', 'user', 'assistant']),
-        content: z.string(),
+        content: z.union([z.string(), z.array(contentPart).min(1)]),
       }),
     )
-    .min(1, 'messages에 메시지가 하나 이상 있어야 합니다.'),
+    .min(1, 'messages에 메시지가 하나 이상 있어야 합니다.')
+    .refine(
+      (messages) => messages.reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((p) => p.type === 'image_url').length : 0), 0) <= MAX_IMAGES,
+      `사진은 한 번에 ${MAX_IMAGES}장까지 보낼 수 있습니다.`,
+    )
+    .refine((messages) => messages.every((m) => m.role === 'user' || typeof m.content === 'string'), '사진은 user 메시지에만 넣을 수 있습니다.'),
   stream: z.boolean().optional(),
   temperature: z.number().min(0).max(2).optional(),
   max_tokens: z.number().int().positive().max(32_768).optional(),
@@ -105,14 +124,17 @@ export function chatRouter(
     res.on('close', () => {
       if (!res.writableFinished) clientAbort.abort();
     });
-    const opts = { temperature: body.temperature, max_tokens: body.max_tokens, signal: clientAbort.signal };
+    const needsVision = hasImages(body.messages);
+    const base = { temperature: body.temperature, signal: clientAbort.signal };
+    /** 사진 질문에서 max_tokens를 안 정했으면 모델에 적어 둔 값을 씁니다 (Groq Qwen의 분당 출력 한도 때문). */
+    const optsFor = (m: { visionMaxTokens?: number }) => ({ ...base, max_tokens: body.max_tokens ?? (needsVision ? m.visionMaxTokens : undefined) });
 
     try {
-      const plan = planRoute(body.model, registry, cooldowns, settings.autoOrder);
+      const plan = planRoute(body.model, registry, cooldowns, settings.autoOrder, { needsVision });
 
       if (!body.stream) {
         const { value, routed } = await runWithFallback(plan, registry, cooldowns, (p, m) =>
-          p.chat(m.upstreamId, body.messages, opts),
+          p.chat(m.upstreamId, body.messages, optsFor(m)),
         );
         if (value.quota) routed.quota = value.quota;
         recordRouted(routed);
@@ -125,7 +147,7 @@ export function chatRouter(
       // 자동 모드에서 넘어갈 다른 제공사가 남아 있을 때만 첫 조각을 짧게 기다립니다.
       // 직접 고른 모델이나 마지막 후보는 느려도 끝까지 기다립니다.
       const { value: opened, routed } = await runWithFallback(plan, registry, cooldowns, (p, m, ctx) =>
-        p.stream(m.upstreamId, body.messages, { ...opts, firstTokenTimeoutMs: ctx.hasNext ? settings.firstTokenTimeoutMs : undefined }),
+        p.stream(m.upstreamId, body.messages, { ...optsFor(m), firstTokenTimeoutMs: ctx.hasNext ? settings.firstTokenTimeoutMs : undefined }),
       );
       const chunks = opened.chunks;
       if (opened.quota) routed.quota = opened.quota;

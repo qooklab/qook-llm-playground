@@ -43,6 +43,10 @@ export interface ModelInfo {
   contextWindow?: number;
   /** 답하기 전에 속으로 생각하는 모델. 생각에 쓴 토큰도 한도에서 빠집니다. */
   thinking?: boolean;
+  /** 사진을 읽을 수 있는 모델 */
+  vision?: boolean;
+  /** 사진을 보낼 때 max_tokens를 안 정했으면 이 값을 씁니다 (제공사 한도 때문에 필요한 모델만). */
+  visionMaxTokens?: number;
 }
 
 export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
@@ -94,6 +98,8 @@ interface ModelExtra {
   maker: string;
   contextWindow?: number;
   thinking?: boolean;
+  vision?: boolean;
+  visionMaxTokens?: number;
 }
 
 function model(provider: ProviderId, upstreamId: string, label: string, note: string, extra: ModelExtra): ModelInfo {
@@ -106,31 +112,41 @@ function model(provider: ProviderId, upstreamId: string, label: string, note: st
 // Groq와 Cohere는 1~3초, Gemini 3.5 Flash-Lite는 4~5초, Gemini 3.8 Flash는 15~24초가 걸렸습니다.
 // 느린 Gemini 3.8 Flash는 맨 뒤에 두어, 앞의 서비스가 모두 막혔을 때만 끝까지 기다려 씁니다.
 // 순서를 바꾸려면 여기 숫자를 고치거나 서버 환경변수 AUTO_ORDER를 쓰세요.
+//
+// vision(사진 읽기)은 2026-12-18에 실제 키로 빨간 사진을 보내 색을 맞히는지 확인했습니다.
+//   읽음: Cohere Command A+(0.6초), Groq Qwen 3.8(0.5초), Gemini 3.5 Flash-Lite(7초), Gemini 3.8 Flash(35초)
+//   못 읽음: Groq GPT-OSS 두 모델, Cohere Command A, OpenRouter Nemotron 3 Ultra와 GLM 5.3
+//   확인 못 함: Gemini 3.6 Flash(60초 넘게 답 없음, 문서상 지원), OpenRouter Gemma 4(혼잡으로 429, OpenRouter 목록상 지원)
+// 사진이 있는 질문의 자동 순서는 아래 자동 순서에서 vision 모델만 남긴 것입니다.
 export const MODELS: ModelInfo[] = [
-  model('gemini', 'gemini-3.8-flash', 'Gemini 3.8 Flash', '한국어 품질이 좋지만 무료 등급에서는 답이 늦게 시작됨', { autoPriority: 6, maker: 'Google' }),
+  model('gemini', 'gemini-3.8-flash', 'Gemini 3.8 Flash', '한국어 품질이 좋지만 무료 등급에서는 답이 늦게 시작됨', { autoPriority: 6, maker: 'Google', vision: true }),
   model('groq', 'openai/gpt-oss-120b', 'GPT-OSS 120B', 'OpenAI가 공개한 대형 모델. 추론과 정리를 잘함', {
     autoPriority: 1,
     maker: 'OpenAI',
     contextWindow: 131_072,
     thinking: true,
   }),
-  model('gemini', 'gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite', '가볍고 빠른 Gemini', { autoPriority: 3, maker: 'Google' }),
+  model('gemini', 'gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite', '가볍고 빠른 Gemini', { autoPriority: 3, maker: 'Google', vision: true }),
   model('groq', 'openai/gpt-oss-20b', 'GPT-OSS 20B', 'OpenAI가 공개한 소형 모델. 빠르지만 복잡한 문제에는 약함', {
     autoPriority: 4,
     maker: 'OpenAI',
     contextWindow: 131_072,
     thinking: true,
   }),
-  model('gemini', 'gemini-3.6-flash', 'Gemini 3.6 Flash', '이전 세대 Flash', { maker: 'Google' }),
+  model('gemini', 'gemini-3.6-flash', 'Gemini 3.6 Flash', '이전 세대 Flash', { maker: 'Google', vision: true }),
   model('groq', 'qwen/qwen3.8-27b', 'Qwen 3.8 27B (미리보기)', '여러 언어에 강한 모델. 미리보기라 예고 없이 사라질 수 있음', {
     maker: 'Alibaba',
     contextWindow: 131_072,
+    vision: true,
+    // 무료 계정은 이 모델의 출력이 1분에 1,000토큰이라, 값을 안 정하면 사진 질문이 429로 거절됩니다.
+    visionMaxTokens: 800,
   }),
   // Cohere 체험 키: 월 1,000회, 분당 20회 (https://docs.cohere.com/docs/rate-limits, 2026-12-17 확인)
   model('cohere', 'command-a-plus-05-2026', 'Command A+', 'Cohere의 최신 범용 모델. 짧고 정확하게 답하는 편', {
     autoPriority: 2,
     maker: 'Cohere',
     contextWindow: 128_000,
+    vision: true,
   }),
   model('cohere', 'command-a-03-2025', 'Command A', 'Cohere의 이전 범용 모델. 설명을 길게 붙이는 편', { maker: 'Cohere', contextWindow: 256_000 }),
   // OpenRouter 무료 모델(:free): 분당 20회, 하루 50회 (https://openrouter.ai/docs/api-reference/limits, 2026-12-17 확인)
@@ -150,8 +166,19 @@ export const MODELS: ModelInfo[] = [
   model('openrouter', 'google/gemma-4-31b-it:free', 'Gemma 4 31B', 'Google이 공개한 모델. 여러 언어에 강하지만 혼잡할 때 자주 막힘', {
     maker: 'Google',
     contextWindow: 262_144,
+    vision: true,
   }),
 ];
+
+/**
+ * 녹음을 글자로 바꾸는 모델 (Groq의 OpenAI 호환 /audio/transcriptions).
+ * 2026-12-18에 실제 키의 GET /models에서 확인했습니다. https://console.groq.com/docs/speech-to-text
+ */
+export const SPEECH_MODEL = {
+  provider: 'groq' as ProviderId,
+  upstreamId: 'whisper-large-v3-turbo',
+  label: 'Whisper Large v3 Turbo',
+};
 
 export const AUTO_MODEL_ID = 'auto';
 

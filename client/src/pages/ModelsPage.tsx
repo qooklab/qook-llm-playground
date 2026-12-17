@@ -226,6 +226,7 @@ export function ModelsPage({ status }: { status: Status | null }) {
                         <span className="rounded-full border border-line px-2 text-[12px]">자동 {status.autoChain.indexOf(m.id) + 1}순위</span>
                       )}
                       {m.thinking && <span className="rounded-full border border-line px-2 text-[12px]">생각하는 모델</span>}
+                      {m.vision && <span className="rounded-full border border-line px-2 text-[12px]">사진 읽기</span>}
                       {checked?.ok && checked.missing.includes(m.id) && (
                         <span className="rounded-full border border-danger px-2 text-[12px] text-danger">지금 목록에 없음</span>
                       )}

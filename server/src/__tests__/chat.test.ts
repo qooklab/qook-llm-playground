@@ -11,6 +11,10 @@ type Reply = { status: number; body?: unknown; headers?: Record<string, string>;
 let modelLists: Partial<Record<ProviderId, string[]>> = {};
 type Script = (provider: ProviderId, model: string, stream: boolean) => Reply;
 
+/** 음성 인식 요청 기록과, 제공사 대신 돌려줄 응답 */
+let speechCalls: Array<{ model: string; language: string | null; fileName: string; size: number }> = [];
+let speechReply: { status: number; body: unknown } = { status: 200, body: { text: ' 안녕하세요 ' } };
+
 /** 제공사 대신 응답하는 가짜 fetch. 호출 기록도 남깁니다. */
 function mockFetch(script: Script) {
   const calls: Array<{ provider: string; model: string; auth: string | null }> = [];
@@ -24,6 +28,12 @@ function mockFetch(script: Script) {
       const list = modelLists[provider];
       if (!list) return new Response('{}', { status: 404 });
       return new Response(JSON.stringify({ data: list.map((id) => ({ id })) }), { status: 200 });
+    }
+    if (url.endsWith('/audio/transcriptions')) {
+      const form = init?.body as FormData;
+      const file = form.get('file') as File;
+      speechCalls.push({ model: String(form.get('model')), language: form.get('language') as string | null, fileName: file.name, size: file.size });
+      return new Response(JSON.stringify(speechReply.body), { status: speechReply.status });
     }
     const body = JSON.parse(String(init?.body));
     calls.push({ provider, model: body.model, auth: new Headers(init?.headers).get('authorization') });
@@ -74,6 +84,8 @@ const servers: Server[] = [];
 afterEach(() => {
   for (const s of servers.splice(0)) s.close();
   modelLists = {};
+  speechCalls = [];
+  speechReply = { status: 200, body: { text: ' 안녕하세요 ' } };
 });
 
 async function start(keys: AppConfig['apiKeys'], script: Script, extra: Partial<AppConfig> = {}) {
@@ -411,5 +423,74 @@ describe('GET /v1/models, /api/status', () => {
     expect(JSON.parse(statusText).providers).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: 'groq', configured: true }), expect.objectContaining({ id: 'gemini', configured: false })]),
     );
+  });
+});
+
+describe('사진이 있는 질문', () => {
+  const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+  const withImage = [{ role: 'user', content: [{ type: 'text', text: '무슨 색이야?' }, { type: 'image_url', image_url: { url: PNG } }] }];
+  const ALL = { groq: 'gk', gemini: 'gm', cohere: 'ck', openrouter: 'ok' };
+
+  it('auto: 사진을 읽는 모델만 후보로 삼고, 사진을 그대로 제공사에 넘긴다', async () => {
+    const { post, calls } = await start(ALL, (_p, m) => completion('빨강', m), { autoOrder: undefined });
+    const res = await post({ model: 'auto', messages: withImage });
+    expect(res.status).toBe(200);
+    // catalog 순서의 1번(Groq GPT-OSS)은 사진을 못 읽으므로 건너뛰고 2번(Cohere)이 답합니다.
+    expect(res.headers.get('x-routed-via')).toBe('cohere/command-a-plus-05-2026');
+    expect(res.headers.get('x-fallback-attempts')).toBeNull();
+    expect(calls.map((c) => c.provider)).toEqual(['cohere']);
+  });
+
+  it('auto: 사진을 읽는 모델의 키가 없으면 503으로 이유를 알려 준다', async () => {
+    const { post, calls } = await start({ openrouter: 'ok' }, (_p, m) => completion('x', m));
+    const res = await post({ model: 'auto', messages: withImage });
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('no_vision_candidates');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('사진을 못 읽는 모델을 직접 고르면 제공사를 부르지 않고 400', async () => {
+    const { post, calls } = await start(ALL, (_p, m) => completion('x', m));
+    const res = await post({ model: 'groq/openai/gpt-oss-120b', messages: withImage });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('model_cannot_read_images');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('인터넷 주소로 된 사진과 너무 많은 사진은 400', async () => {
+    const { post } = await start(ALL, (_p, m) => completion('x', m));
+    const remote = [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://example.com/a.png' } }] }];
+    expect((await post({ messages: remote })).status).toBe(400);
+    const many = [{ role: 'user', content: Array.from({ length: 9 }, () => ({ type: 'image_url', image_url: { url: PNG } })) }];
+    expect((await post({ messages: many })).status).toBe(400);
+  });
+});
+
+describe('POST /v1/audio/transcriptions', () => {
+  const send = (base: string, headers: Record<string, string> = {}, query = '') =>
+    fetch(`${base}/v1/audio/transcriptions${query}`, { method: 'POST', headers: { 'content-type': 'audio/webm;codecs=opus', ...headers }, body: new Uint8Array([1, 2, 3, 4]) });
+
+  it('녹음을 Groq의 음성 인식 모델에 넘기고 글자만 돌려준다', async () => {
+    const { base } = await start(BOTH, (_p, m) => completion('x', m));
+    const res = await send(base, {}, '?language=ko');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ text: '안녕하세요' });
+    expect(speechCalls).toEqual([{ model: 'whisper-large-v3-turbo', language: 'ko', fileName: 'recording.webm', size: 4 }]);
+  });
+
+  it('Groq 키가 없으면 503, 형식을 모르면 400, 한도를 넘으면 429', async () => {
+    const noGroq = await start({ gemini: 'gm' }, (_p, m) => completion('x', m));
+    expect((await send(noGroq.base)).status).toBe(503);
+    const { base } = await start(BOTH, (_p, m) => completion('x', m));
+    expect((await send(base, { 'content-type': 'audio/unknown' })).status).toBe(400);
+    speechReply = { status: 429, body: { error: { message: 'Rate limit reached' } } };
+    expect((await send(base)).status).toBe(429);
+  });
+
+  it('APP_TOKEN이 설정되면 토큰 없이는 쓸 수 없다', async () => {
+    const { base } = await start(BOTH, (_p, m) => completion('x', m), { appToken: 'secret' });
+    expect((await send(base)).status).toBe(401);
+    expect((await send(base, { authorization: 'Bearer secret' })).status).toBe(200);
+    expect(speechCalls).toHaveLength(1);
   });
 });

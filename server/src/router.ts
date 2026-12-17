@@ -66,14 +66,20 @@ export function planRoute(
   registry: ProviderRegistry,
   cooldowns: CooldownTracker,
   autoOrder?: string[],
+  /** needsVision: 질문에 사진이 있으면 true. 사진을 읽는 모델만 후보로 둡니다. */
+  need: { needsVision?: boolean } = {},
 ): RoutePlan {
   if (registry.size === 0) {
     throw new RouteError(noKeysMessage(), 503, 'no_providers_configured');
   }
 
   if (isAutoModel(modelId)) {
-    const usable = resolveAutoChain(autoOrder).filter((m) => registry.has(m.provider));
+    const configured = resolveAutoChain(autoOrder).filter((m) => registry.has(m.provider));
+    const usable = need.needsVision ? configured.filter((m) => m.vision) : configured;
     if (usable.length === 0) {
+      if (need.needsVision && configured.length > 0) {
+        throw new RouteError('사진을 읽을 수 있는 모델의 키가 없습니다. Cohere나 Gemini 키를 넣으면 사진 질문을 할 수 있습니다.', 503, 'no_vision_candidates');
+      }
       throw new RouteError('자동 모드에 쓸 수 있는 모델이 없습니다.', 503, 'no_auto_candidates');
     }
     // 쿨다운 중인 모델은 뒤로 미룹니다. 전부 쿨다운 중이어도 요청 자체는 시도합니다.
@@ -93,6 +99,9 @@ export function planRoute(
       503,
       'provider_not_configured',
     );
+  }
+  if (need.needsVision && !model.vision) {
+    throw new RouteError(`${model.label} 모델은 사진을 읽지 못합니다. 자동 선택이나 사진을 읽는 모델을 골라 주세요.`, 400, 'model_cannot_read_images');
   }
   // 직접 선택은 쿨다운과 상관없이 시도합니다 (재시도 버튼이 실제로 다시 호출하도록).
   return { auto: false, candidates: [model] };

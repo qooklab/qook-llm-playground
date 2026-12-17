@@ -7,6 +7,8 @@ export interface SavedTurn {
   id: number;
   question: string;
   answer: string;
+  /** 질문에 붙였던 사진 수. 사진 자체는 용량이 커서 저장하지 않습니다. */
+  imageCount?: number;
   model: string;
   route?: RouteInfo | null;
   elapsedMs?: number;

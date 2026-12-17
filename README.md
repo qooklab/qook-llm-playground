@@ -6,6 +6,8 @@
 - **한국어 채팅**: 모델을 직접 고르거나 `자동`을 고릅니다. 자동이면 한 서비스가 실패하거나 답이 늦을 때 다른 서비스로 넘어가고, 답변 아래에 실제로 답한 서비스·모델과 전환 여부, 남은 사용량을 보여 줍니다.
 - **역할·말투 지정**: "쉬운 설명", "영어 선생님"처럼 대화마다 AI의 역할을 정해 둘 수 있습니다.
 - **다시 묻기와 복사**: 마지막 질문을 같은 모델이나 다른 모델로 다시 물을 수 있고, 답변과 코드 블록마다 복사 버튼이 있습니다.
+- **사진 붙여 묻기**: 사진을 고르거나 붙여넣어 함께 물을 수 있습니다(질문 하나에 4장). 사진은 브라우저에서 줄여서 보내고, 사진이 있으면 자동 선택이 사진을 읽는 모델만 씁니다. 사진은 대화 기록에 저장하지 않습니다.
+- **말로 입력하기**: 마이크 버튼을 누르고 말하면 글자로 바뀝니다. 브라우저 음성 인식을 먼저 쓰고, 안 되는 기기에서는 녹음을 서버로 보내 Groq의 Whisper 모델로 바꿉니다(Groq 키 필요, 한 번에 60초까지).
 - **대화 기록**: 채팅은 브라우저에 자동으로 저장됩니다. 넓은 화면에서는 왼쪽 목록에서, 휴대폰에서는 "지난 대화" 버튼으로 열고, 검색하거나 이름을 바꿀 수 있습니다. 서버에는 저장하지 않으며 최근 50개까지 보관합니다.
 - **모델 비교**: 같은 질문을 두 모델에 보내 답을 나란히 봅니다. 고른 모델은 바뀌지 않고, 한쪽이 실패하면 그쪽에만 오류와 재시도 버튼이 나옵니다. 답이 끝나면 걸린 시간과 글자 수를 나란히 보여 주고, 어느 답이 나은지와 이유를 적어 함께 저장할 수 있습니다(최근 30개).
 - **실습 예제 5개**: 회의록에서 할 일 뽑기, 긴 공지 요약, 메모를 정중한 메일로, 뉘앙스 번역, 조건 추론. 모두 가상의 내용이고 예제마다 살펴볼 점이 적혀 있습니다. [`client/src/examples/`](client/src/examples/index.ts)에서 고치거나 추가합니다.
@@ -107,6 +109,8 @@ npm start
 
 자동 순서는 답이 빨리 시작되는 순서입니다. 2026-12-17에 실제 키로 재 보니 첫 글자까지 Groq와 Cohere는 1~3초, Gemini 3.5 Flash-Lite는 4~5초, Gemini 3.8 Flash는 15~24초가 걸렸습니다. Gemini 3.8 Flash는 한국어 품질이 좋지만 느려서 맨 뒤에 두었고, 쓰고 싶을 때는 모델을 직접 고르면 됩니다. 순서는 환경변수 `AUTO_ORDER`로 바꿀 수 있습니다.
 
+사진을 읽는 모델은 Cohere Command A+, Groq Qwen 3.8, Gemini 세 모델, OpenRouter Gemma 4입니다. 2026-12-18에 실제 키로 사진을 보내 확인했고, Gemini 3.6 Flash와 Gemma 4는 그날 답을 받지 못해 문서와 OpenRouter 목록을 따랐습니다. 사진이 있는 질문의 자동 순서는 Command A+, Gemini 3.5 Flash-Lite, Gemini 3.8 Flash입니다. 녹음을 글자로 바꿀 때는 Groq의 `whisper-large-v3-turbo`를 씁니다.
+
 Gemini는 무료 등급이 있는 안정판 모델만 넣었습니다. Groq의 Llama 모델은 문서에 프로덕션으로 나오지만 일반 무료 계정에서는 쓸 수 없어(호출하면 404) 뺐습니다. 미리보기 모델인 Qwen은 예고 없이 사라질 수 있어 자동 모드에는 넣지 않고 직접 선택만 할 수 있게 했습니다.
 
 내 키로 어떤 모델을 쓸 수 있는지는 아래처럼 확인할 수 있습니다.
@@ -150,6 +154,8 @@ X-Fallback-Trail: gemini/gemini-3.8-flash=rate_limit
 ```
 
 - `"stream": true`를 보내면 SSE로 받습니다. 라우팅 정보는 응답 헤더에 있습니다.
+- 사진은 OpenAI 형식 그대로 `content`에 `{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,..."}}` 조각을 넣어 보냅니다. `data:` 주소(png, jpeg, webp, gif)만 받고, 한 요청에 8장까지입니다. 사진을 못 읽는 모델을 직접 고르면 400을 돌려줍니다.
+- `POST /v1/audio/transcriptions`는 요청 본문으로 받은 녹음 파일(`Content-Type: audio/webm`, `audio/mp4` 등, 12MB까지)을 글자로 바꿔 `{"text":"..."}`로 돌려줍니다. `?language=ko`처럼 언어를 알려 줄 수 있습니다. OpenAI의 같은 이름 API와 달리 multipart가 아니라 파일 자체를 본문으로 보냅니다.
 - `GET /v1/models`는 키가 설정된 제공사의 모델 목록을 돌려줍니다.
 - `GET /api/usage/check`는 우리 모델 목록이 각 제공사의 현재 모델 목록에 있는지 점검한 결과를 돌려줍니다.
 - `GET /api/usage`는 제공사별 사용량(보낸 요청 수, 남은 한도)을 돌려줍니다. `APP_TOKEN`이 설정되어 있으면 토큰이 필요합니다.
@@ -199,6 +205,7 @@ server/   Express API
   src/providers/errors.ts      오류 분류와 쿨다운 길이
   src/usage.ts                 사용량 기록(보낸 요청 수, 남은 한도)
   src/routes/usage.ts          GET /api/usage, GET /api/usage/check
+  src/routes/speech.ts         POST /v1/audio/transcriptions (녹음을 글자로)
   src/lib/freellmapi-adapted.ts   원본에서 가져온 함수(저작권 고지 포함)
 client/   웹 화면
   src/pages/ChatPage.tsx       채팅
@@ -206,6 +213,8 @@ client/   웹 화면
   src/pages/ModelsPage.tsx     모델 안내와 남은 사용량
   src/examples/                실습 예제
   src/lib/history.ts           대화 기록(브라우저 저장)
+  src/lib/images.ts            사진 줄이기
+  src/lib/voice.ts             말로 입력하기(브라우저 음성 인식, 안 되면 녹음)
   src/lib/comparisons.ts       비교 결과(브라우저 저장)
   public/                      홈 화면 앱 아이콘과 매니페스트
 ```
