@@ -1,0 +1,136 @@
+<!doctype html>
+<!--
+  공유 미리보기 그림(client/public/og.jpg)의 밑그림입니다. 문구나 색을 바꾸려면 이 파일을 고친 뒤
+  크롬으로 1200x630 크기로 찍어 JPG로 저장합니다.
+    chrome --headless=new --hide-scrollbars --window-size=1200,630 --virtual-time-budget=10000 --screenshot=og.png og-image.html
+  빌드에는 들어가지 않습니다.
+-->
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<link href="https://fonts.googleapis.com/css2?family=Josefin+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+<style>
+  :root {
+    --paper: #f4f3ef;
+    --dim: #a5a1b4;
+    --red: #ff5445;
+    --groq: #eaa24c;
+    --gemini: #7398ff;
+    --cohere: #3ecaa8;
+    --openrouter: #ab8df2;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1200px; height: 630px; overflow: hidden; background: #0d0d18; }
+  body {
+    position: relative;
+    font-family: "Pretendard", "Malgun Gothic", sans-serif;
+    color: var(--paper);
+    /* 비 갠 밤의 하늘: 위는 남색, 지평선 쪽은 식어 가는 붉은빛 */
+    background:
+      radial-gradient(900px 300px at 78% 82%, rgba(200, 46, 37, 0.30), transparent 70%),
+      radial-gradient(700px 380px at 18% 108%, rgba(115, 152, 255, 0.16), transparent 70%),
+      linear-gradient(180deg, #0c0d1c 0%, #15132a 46%, #21162b 74%, #0e0c14 100%);
+  }
+  .latin { font-family: "Josefin Sans", sans-serif; }
+
+  /* 먼 도시의 불빛 */
+  .bokeh { position: absolute; border-radius: 50%; filter: blur(22px); }
+
+  /* 로고를 크게 키운 신호등: 고리와 붉은 점 */
+  .ring {
+    position: absolute; left: 812px; top: 96px; width: 300px; height: 300px;
+    border-radius: 50%; border: 34px solid rgba(244, 243, 239, 0.07);
+  }
+  .lamp {
+    position: absolute; left: 1052px; top: 318px; width: 84px; height: 84px; border-radius: 50%;
+    background: radial-gradient(circle at 40% 38%, #ff8a78, var(--red) 55%, #c82e25);
+    box-shadow: 0 0 46px 14px rgba(255, 84, 69, 0.6), 0 0 170px 70px rgba(255, 84, 69, 0.32);
+  }
+
+  .top {
+    position: absolute; left: 80px; right: 80px; top: 58px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .brand { display: flex; align-items: center; gap: 14px; font-size: 27px; font-weight: 600; letter-spacing: 0.02em; }
+  .brand span { padding-top: 5px; }
+  .clock { font-size: 19px; font-weight: 500; letter-spacing: 0.24em; color: var(--dim); padding-top: 5px; }
+
+  h1 {
+    position: absolute; left: 78px; top: 148px;
+    font-size: 100px; line-height: 1.14; font-weight: 800; letter-spacing: -0.035em;
+    text-shadow: 0 2px 40px rgba(12, 13, 28, 0.6);
+  }
+  h1 i { font-style: normal; color: var(--red); text-shadow: 0 0 28px rgba(255, 84, 69, 0.8); }
+  .sub {
+    position: absolute; left: 82px; top: 396px;
+    font-size: 27px; font-weight: 400; letter-spacing: -0.01em; color: var(--dim);
+  }
+  .sub b { font-weight: 600; color: #d9d6e0; }
+
+  /* 노선: 역과 역 사이의 선은 다음 역의 색 */
+  .route { position: absolute; left: 0; top: 498px; width: 1200px; height: 132px; }
+  .seg { position: absolute; top: 9px; height: 6px; border-radius: 3px; }
+  .stop {
+    position: absolute; top: 0; width: 24px; height: 24px; border-radius: 50%;
+    border: 6px solid; background: #15121f;
+  }
+  .name { position: absolute; top: 36px; font-size: 21px; font-weight: 600; letter-spacing: 0.04em; white-space: nowrap; }
+  /* 젖은 바닥에 번진 불빛 */
+  .wet { position: absolute; top: 58px; width: 80px; height: 74px; opacity: 0.5; filter: blur(7px); background: radial-gradient(ellipse 50% 100% at 50% 0%, currentColor 0%, transparent 100%); }
+  .mirror { position: absolute; left: 80px; right: 0; top: 78px; height: 5px; filter: blur(5px); opacity: 0.32; background: linear-gradient(90deg, var(--groq), var(--gemini) 27%, var(--cohere) 54%, var(--openrouter) 80%, rgba(255,84,69,0)); }
+
+  .grain { position: absolute; inset: 0; opacity: 0.10; mix-blend-mode: overlay; }
+</style>
+</head>
+<body>
+  <div class="bokeh" style="left:640px; top:250px; width:70px; height:70px; background:rgba(115,152,255,.20)"></div>
+  <div class="bokeh" style="left:742px; top:420px; width:46px; height:46px; background:rgba(234,162,76,.22)"></div>
+  <div class="bokeh" style="left:1120px; top:150px; width:60px; height:60px; background:rgba(171,141,242,.20)"></div>
+  <div class="bokeh" style="left:930px; top:440px; width:38px; height:38px; background:rgba(62,202,168,.22)"></div>
+  <div class="bokeh" style="left:560px; top:120px; width:34px; height:34px; background:rgba(255,84,69,.16)"></div>
+
+  <div class="ring"></div>
+  <div class="lamp"></div>
+
+  <div class="top latin">
+    <div class="brand">
+      <svg width="40" height="40" viewBox="0 0 32 32"><circle cx="13" cy="15" r="7" fill="none" stroke="#f4f3ef" stroke-width="4"/><circle cx="25" cy="23" r="3.2" fill="#ff5445"/></svg>
+      <span>qook LLM</span>
+    </div>
+    <div class="clock">LAST TRAIN · 23:58</div>
+  </div>
+
+  <h1>막차가 끊겨도,<br />답은 온다<i>.</i></h1>
+  <p class="sub">한 곳이 멈추면 다음 역으로. <b>무료 LLM 네 곳을 잇는 플레이그라운드</b></p>
+
+  <div class="route latin">
+    <div class="wet" style="left:52px; color:var(--groq)"></div>
+    <div class="wet" style="left:352px; color:var(--gemini)"></div>
+    <div class="wet" style="left:652px; color:var(--cohere)"></div>
+    <div class="wet" style="left:952px; color:var(--openrouter)"></div>
+
+    <div class="mirror"></div>
+
+    <div class="seg" style="left:92px;  width:300px; background:var(--gemini)"></div>
+    <div class="seg" style="left:392px; width:300px; background:var(--cohere)"></div>
+    <div class="seg" style="left:692px; width:300px; background:var(--openrouter)"></div>
+    <div class="seg" style="left:992px; width:208px; border-radius:0; background:linear-gradient(90deg, var(--red), rgba(255,84,69,0))"></div>
+
+    <div class="stop" style="left:80px;  border-color:var(--groq); background:var(--groq); box-shadow:0 0 18px rgba(234,162,76,.7)"></div>
+    <div class="stop" style="left:380px; border-color:var(--gemini)"></div>
+    <div class="stop" style="left:680px; border-color:var(--cohere)"></div>
+    <div class="stop" style="left:980px; border-color:var(--openrouter)"></div>
+
+    <div class="name" style="left:80px;  color:var(--groq)">Groq</div>
+    <div class="name" style="left:380px; color:var(--gemini)">Gemini</div>
+    <div class="name" style="left:680px; color:var(--cohere)">Cohere</div>
+    <div class="name" style="left:980px; color:var(--openrouter)">OpenRouter</div>
+  </div>
+
+  <svg class="grain" width="1200" height="630">
+    <filter id="n"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" /><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.9 0" /></filter>
+    <rect width="1200" height="630" filter="url(#n)" />
+  </svg>
+</body>
+</html>
