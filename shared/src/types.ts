@@ -33,7 +33,7 @@ export interface ChatCompletionRequest {
 export interface AttemptRecord {
   provider: ProviderId;
   model: string;
-  /** 'rate_limit' | 'auth' | 'suspended' | 'billing' | 'server' | 'timeout' | 'network' | 'not_found' | 'bad_request' | 'other' */
+  /** 'rate_limit' | 'auth' | 'suspended' | 'billing' | 'server' | 'timeout' | 'network' | 'not_found' | 'too_long' | 'no_answer' | 'bad_request' | 'other' */
   errorClass: string;
   status?: number;
   message: string;

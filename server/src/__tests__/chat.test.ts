@@ -288,20 +288,84 @@ describe('POST /v1/chat/completions', () => {
     expect((await res.json()).error.message).toContain('연결 가능한 모든 제공사가 실패했습니다');
   });
 
-  it('max_tokens를 생각하는 데 다 써서 답이 비면(finish_reason=length) 장애가 아니라 400으로 알려 준다', async () => {
-    const { post, calls } = await start(BOTH, (_p, m) => ({
-      status: 200,
-      body: {
-        id: 'x',
-        object: 'chat.completion',
-        created: 1,
-        model: m,
-        choices: [{ index: 0, message: { role: 'assistant', content: '' }, finish_reason: 'length' }],
-      },
-    }));
+  /** 생각하는 데 max_tokens를 다 써서 답이 빈 응답 */
+  const cutOff = (m: string): Reply => ({
+    status: 200,
+    body: { id: 'x', object: 'chat.completion', created: 1, model: m, choices: [{ index: 0, message: { role: 'assistant', content: '' }, finish_reason: 'length' }] },
+  });
+
+  it('직접 고른 모델이 생각만 하다 끊기면(finish_reason=length) 장애가 아니라 400으로 알려 준다', async () => {
+    const { post, calls } = await start(BOTH, (_p, m) => cutOff(m));
+    const res = await post({ model: 'groq/openai/gpt-oss-20b', messages: msgs, max_tokens: 40 });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toContain('max_tokens');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('auto: 생각만 하다 끊긴 모델은 쉬게 하지 않고 다른 모델로 넘어가며, 같은 서비스의 다른 모델도 시도한다', async () => {
+    const { post, calls } = await start({ groq: 'gk' }, (_p, m) => (m === 'openai/gpt-oss-120b' ? cutOff(m) : completion('ok', m)));
+    const res = await post({ messages: msgs, max_tokens: 40 });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-fallback-trail')).toBe('groq/openai/gpt-oss-120b=no_answer');
+    // 쉬게 하지 않았으므로 다음 요청에서도 같은 모델부터 시도합니다.
+    calls.length = 0;
+    await post({ messages: msgs });
+    expect(calls[0].model).toBe('openai/gpt-oss-120b');
+  });
+
+  it('auto: 모든 모델이 생각만 하다 끊기면 400과 max_tokens 안내를 돌려준다', async () => {
+    const { post, calls } = await start(BOTH, (_p, m) => cutOff(m));
     const res = await post({ messages: msgs, max_tokens: 40 });
     expect(res.status).toBe(400);
     expect((await res.json()).error.message).toContain('max_tokens');
+    expect(calls).toHaveLength(4);
+  });
+
+  it('auto: 질문이 너무 길다는 400은 그 모델만 건너뛰고 더 긴 글을 받는 모델로 넘어간다', async () => {
+    const { post, calls } = await start(BOTH, (p, m) =>
+      m === 'gemini-3.8-flash'
+        ? { status: 400, body: { error: { message: "This model's maximum context length is 8192 tokens. However, your messages resulted in 10001 tokens." } } }
+        : completion('ok', m),
+    );
+    const res = await post({ messages: msgs });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-fallback-trail')).toBe('gemini/gemini-3.8-flash=too_long');
+    calls.length = 0;
+    // 모델 탓이 아니므로 쉬게 하지 않습니다.
+    await post({ messages: msgs });
+    expect(calls[0].model).toBe('gemini-3.8-flash');
+  });
+
+  it('auto: Groq의 413(분당 토큰 한도보다 큰 요청)은 그 모델만 건너뛴다', async () => {
+    const { post, calls } = await start({ groq: 'gk' }, (_p, m) =>
+      m === 'openai/gpt-oss-120b'
+        ? { status: 413, body: { error: { message: 'Request too large for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000, Requested 12000' } } }
+        : completion('ok', m),
+    );
+    const res = await post({ messages: msgs });
+    expect(res.status).toBe(200);
+    expect(calls.map((c) => c.model)).toEqual(['openai/gpt-oss-120b', 'openai/gpt-oss-20b']);
+  });
+
+  it('auto: 본문 크기(바이트) 제한 413은 그 서비스의 다른 모델도 건너뛴다', async () => {
+    const { post, calls } = await start(BOTH, (p, m) => (p === 'gemini' ? { status: 413, body: { error: { message: 'Request body exceeds 4MB' } } } : completion('ok', m)), {
+      autoOrder: ['gemini/gemini-3.8-flash', 'gemini/gemini-3.5-flash-lite', 'groq/openai/gpt-oss-120b'],
+    });
+    await post({ messages: msgs });
+    expect(calls.map((c) => c.provider)).toEqual(['gemini', 'groq']);
+  });
+
+  it('모든 모델이 너무 길다고 하면 413과 줄여 달라는 안내를 돌려준다', async () => {
+    const { post } = await start(BOTH, () => ({ status: 400, body: { error: { code: 'context_length_exceeded', message: 'context_length_exceeded' } } }));
+    const res = await post({ messages: msgs });
+    expect(res.status).toBe(413);
+    expect((await res.json()).error.message).toContain('내용을 줄이거나');
+  });
+
+  it('"limit 8000 input tokens per minute"는 길이가 아니라 속도 한도이므로 너무 길다고 보지 않는다', async () => {
+    const { post, calls } = await start(BOTH, () => ({ status: 400, body: { error: { message: 'limit 8000 input tokens per minute' } } }));
+    const res = await post({ messages: msgs });
+    expect(res.status).toBe(400);
     expect(calls).toHaveLength(1);
   });
 
@@ -312,16 +376,16 @@ describe('POST /v1/chat/completions', () => {
     expect(calls).toHaveLength(1);
   });
 
-  it('키가 없으면 503과 안내 메시지를 돌려준다', async () => {
+  it('키가 없으면 다시 보내도 소용없으므로 503이 아니라 400과 안내 메시지를 돌려준다', async () => {
     const { post } = await start({}, () => completion('x', 'x'));
     const res = await post({ messages: msgs });
-    expect(res.status).toBe(503);
+    expect(res.status).toBe(400);
     expect((await res.json()).error.code).toBe('no_providers_configured');
   });
 
-  it('키가 없는 제공사의 모델을 고르면 503, 없는 모델이면 404', async () => {
+  it('키가 없는 제공사의 모델을 고르면 400, 없는 모델이면 404', async () => {
     const { post } = await start({ groq: 'gk' }, () => completion('x', 'x'));
-    expect((await post({ model: 'gemini/gemini-3.8-flash', messages: msgs })).status).toBe(503);
+    expect((await post({ model: 'gemini/gemini-3.8-flash', messages: msgs })).status).toBe(400);
     expect((await post({ model: 'nope/model', messages: msgs })).status).toBe(404);
   });
 
@@ -516,10 +580,10 @@ describe('사진이 있는 질문', () => {
     expect(calls.map((c) => c.provider)).toEqual(['cohere']);
   });
 
-  it('auto: 사진을 읽는 모델의 키가 없으면 503으로 이유를 알려 준다', async () => {
+  it('auto: 사진을 읽는 모델의 키가 없으면 400으로 이유를 알려 준다', async () => {
     const { post, calls } = await start({ openrouter: 'ok' }, (_p, m) => completion('x', m));
     const res = await post({ model: 'auto', messages: withImage });
-    expect(res.status).toBe(503);
+    expect(res.status).toBe(400);
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe('no_vision_candidates');
     expect(calls).toHaveLength(0);
   });

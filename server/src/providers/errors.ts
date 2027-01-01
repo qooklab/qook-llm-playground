@@ -1,5 +1,5 @@
 import type { ProviderId } from '@qook/shared';
-import { isAccountSuspendedMessage, isRetryableMessage, isRetryableStatus } from '../lib/freellmapi-adapted.js';
+import { isAccountSuspendedMessage, isBodySizeLimitMessage, isPromptTooLongMessage, isRetryableMessage, isRetryableStatus } from '../lib/freellmapi-adapted.js';
 
 /**
  * 제공사 호출이 실패했을 때 던지는 오류입니다.
@@ -13,15 +13,15 @@ export class ProviderError extends Error {
     readonly model: string,
     readonly status?: number,
     readonly retryAfterMs?: number,
-    /** 'timeout' | 'network' | 'stream' 처럼 상태 코드가 없는 실패의 종류 */
-    readonly kind?: 'timeout' | 'network' | 'stream' | 'empty',
+    /** 'timeout' | 'network' | 'stream' 처럼 상태 코드가 없는 실패의 종류. 'cutoff'는 생각만 하다 끊겨 답이 없는 경우 */
+    readonly kind?: 'timeout' | 'network' | 'stream' | 'empty' | 'cutoff',
   ) {
     super(message);
     this.name = 'ProviderError';
   }
 }
 
-export type ErrorClass = 'rate_limit' | 'auth' | 'suspended' | 'billing' | 'server' | 'timeout' | 'network' | 'not_found' | 'bad_request' | 'other';
+export type ErrorClass = 'rate_limit' | 'auth' | 'suspended' | 'billing' | 'server' | 'timeout' | 'network' | 'not_found' | 'too_long' | 'no_answer' | 'bad_request' | 'other';
 
 /**
  * 키 문제를 400으로 알려 주는 제공사가 있습니다 (Gemini: 400 "API key not valid").
@@ -42,9 +42,12 @@ export function classifyError(err: unknown): ErrorClass {
     if (s === 402) return 'billing';
     if (s === 404 || s === 410) return 'not_found';
     if (s !== undefined && s >= 500) return 'server';
+    // 질문이 너무 긴 것은 요청 문제이지만, 더 긴 글을 받는 다른 모델은 답할 수 있으므로 따로 가려냅니다.
+    if ((s === 413 || s === 400 || s === 422) && isPromptTooLongMessage(s, err.message)) return 'too_long';
     if (s === 400 || s === 422) return 'bad_request';
     if (err.kind === 'timeout') return 'timeout';
     if (err.kind === 'network') return 'network';
+    if (err.kind === 'cutoff') return 'no_answer';
     if (err.kind === 'stream' || err.kind === 'empty') return 'server';
   }
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err);
@@ -60,7 +63,7 @@ export function classifyError(err: unknown): ErrorClass {
 export function shouldFailover(err: unknown): boolean {
   const cls = classifyError(err);
   if (cls === 'bad_request') return false;
-  if (cls === 'auth' || cls === 'suspended' || cls === 'billing') return true;
+  if (cls === 'auth' || cls === 'suspended' || cls === 'billing' || cls === 'too_long' || cls === 'no_answer') return true;
   if (err instanceof ProviderError) {
     if (err.status !== undefined) return isRetryableStatus(err.status);
     if (err.kind) return true;
@@ -95,4 +98,16 @@ export function cooldownMsFor(err: unknown): number {
 export function cooldownScopeFor(err: unknown): 'provider' | 'model' {
   const cls = classifyError(err);
   return cls === 'auth' || cls === 'suspended' || cls === 'billing' ? 'provider' : 'model';
+}
+
+/**
+ * 이번 요청에서 그 서비스의 다른 모델까지 건너뛸지 정합니다.
+ * 한도 초과, 모델 없음, 글이 너무 김, 생각만 하다 끊김은 그 모델의 일이라 그 모델만 건너뜁니다.
+ * 다만 본문 크기(바이트) 제한은 서비스 입구의 제한이라 어느 모델이든 같으므로 서비스를 건너뜁니다.
+ */
+export function skipsProvider(err: unknown): boolean {
+  const cls = classifyError(err);
+  if (cls === 'rate_limit' || cls === 'not_found' || cls === 'no_answer') return false;
+  if (cls === 'too_long') return isBodySizeLimitMessage(err instanceof Error ? err.message : String(err));
+  return true;
 }

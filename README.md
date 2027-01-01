@@ -170,7 +170,10 @@ X-Fallback-Trail: gemini/gemini-3.8-flash=rate_limit
 | 429 한도 초과, 404 모델 없음 | 그 모델만 건너뛰고 다음 후보로 넘어감 | 오류를 그대로 돌려줌 |
 | 답이 12초 안에 시작되지 않음(넘어갈 다른 제공사가 있을 때만) | 그 제공사를 빼고 다른 제공사로 넘어감 | 느려도 끝까지 기다림 |
 | 401·403 또는 키 오류(400 "API key not valid"), 402 결제 필요, 계정 정지(403, 또는 400 "Organization has been restricted"), 5xx, 시간 초과, 연결 실패 | 그 제공사를 이번 요청에서 통째로 빼고 다른 제공사로 넘어감 | 오류를 그대로 돌려줌 |
+| 질문이 너무 김(413, 또는 400 "maximum context length" 등) | 그 모델만 건너뛰고 더 긴 글을 받는 모델로 넘어감. 모두 못 받으면 413 | 오류를 그대로 돌려줌 |
+| 생각하는 데 `max_tokens`를 다 써서 답이 빔 | 쉬게 하지 않고 다른 모델로 넘어감. 모두 그러면 400 | 400과 `max_tokens` 안내 |
 | 400 요청 형식 오류 | 넘어가도 같은 결과라 바로 돌려줌 | 오류를 그대로 돌려줌 |
+| 키가 하나도 없거나 고른 모델의 키가 없음 | 400과 안내 메시지(다시 보내도 같으므로 503이 아님) | 400과 안내 메시지 |
 
 실패한 모델은 서버 메모리에 잠시 쉬는 시간(쿨다운)을 기록해서 다음 자동 요청에서 뒤로 미룹니다. 기본값은 한도 초과 30초 이상(`Retry-After`가 있으면 그 값), 장애 15초, 키 오류 5분, 결제 필요와 계정 정지 하루입니다. 키 오류, 결제 필요, 계정 정지는 그 서비스의 계정 문제라 그 서비스의 모든 모델을 함께 쉬게 합니다. 쓸 수 있는 서비스가 모두 한도에 걸리면 429와 함께 쉬는 중이라고 알려 주고, 서비스가 다시 올 시간을 알려 줬으면 그 시간과 `Retry-After` 헤더를 함께 돌려줍니다. 스트리밍은 첫 조각을 받기 전까지만 전환할 수 있고, 답이 나오기 시작한 뒤에 끊기면 오류 이벤트를 보내고 끝냅니다.
 
@@ -238,7 +241,7 @@ client/   웹 화면
 | 화면 | `client/src/pages/PlaygroundPage.tsx`가 헤더를 읽어 응답 모델 표시 | `client/src/lib/api.ts`, `client/src/components/RouteBadge.tsx` |
 | 개발 프록시 | `client/vite.config.ts`의 `/v1`·`/api` 프록시 | `client/vite.config.ts` |
 
-원본 코드를 직접 가져온 곳은 `server/src/lib/freellmapi-adapted.ts` 하나입니다(`parseRetryAfterMs`, `safeHeaderValue`, `isRetryableError` 축약판, `isAccountSuspendedError`의 판별 규칙). 파일 머리에 원본 저작권과 라이선스를 적었고, 원본 MIT 라이선스 전문은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다. 나머지는 구조만 참고해 새로 썼습니다.
+원본 코드를 직접 가져온 곳은 `server/src/lib/freellmapi-adapted.ts` 하나입니다(`parseRetryAfterMs`, `safeHeaderValue`, `isRetryableError` 축약판, `isAccountSuspendedError`·`isContextTooLargeError`·`isBodySizeLimitMessage`의 판별 규칙). 파일 머리에 원본 저작권과 라이선스를 적었고, 원본 MIT 라이선스 전문은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다. 나머지는 구조만 참고해 새로 썼습니다.
 
 ## 라이선스
 

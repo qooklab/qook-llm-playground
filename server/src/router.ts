@@ -84,7 +84,9 @@ export function planRoute(
   need: { needsVision?: boolean } = {},
 ): RoutePlan {
   if (registry.size === 0) {
-    throw new RouteError(noKeysMessage(), 503, 'no_providers_configured');
+    // 설정 문제는 다시 보내도 같으므로 503이 아니라 400으로 알립니다. OpenAI SDK 같은 클라이언트는
+    // 503을 받으면 같은 요청을 여러 번 다시 보냅니다 (원본 freellmapi도 같은 이유로 400으로 바꿈).
+    throw new RouteError(noKeysMessage(), 400, 'no_providers_configured');
   }
 
   if (isAutoModel(modelId)) {
@@ -92,9 +94,9 @@ export function planRoute(
     const usable = need.needsVision ? configured.filter((m) => m.vision) : configured;
     if (usable.length === 0) {
       if (need.needsVision && configured.length > 0) {
-        throw new RouteError('사진을 읽을 수 있는 모델의 키가 없습니다. Cohere나 Gemini 키를 넣으면 사진 질문을 할 수 있습니다.', 503, 'no_vision_candidates');
+        throw new RouteError('사진을 읽을 수 있는 모델의 키가 없습니다. Cohere나 Gemini 키를 넣으면 사진 질문을 할 수 있습니다.', 400, 'no_vision_candidates');
       }
-      throw new RouteError('자동 모드에 쓸 수 있는 모델이 없습니다.', 503, 'no_auto_candidates');
+      throw new RouteError('자동 모드에 쓸 수 있는 모델이 없습니다.', 400, 'no_auto_candidates');
     }
     // 쿨다운 중인 모델은 뒤로 미룹니다. 전부 쿨다운 중이어도 요청 자체는 시도합니다.
     const ready = usable.filter((m) => !cooldowns.isCooling(m));
@@ -110,7 +112,7 @@ export function planRoute(
     const p = PROVIDERS[model.provider as ProviderId];
     throw new RouteError(
       `${p.name} 키가 설정되지 않아 ${model.id} 모델을 쓸 수 없습니다. .env에 ${p.envKey}를 넣으세요.`,
-      503,
+      400,
       'provider_not_configured',
     );
   }

@@ -4,7 +4,7 @@
 // 원본의 skipPlatforms/skipModels 구분을 그대로 따릅니다(아래 catch 블록 참고).
 
 import { PROVIDERS, type AttemptRecord, type ModelInfo, type ProviderId, type RoutedVia } from '@qook/shared';
-import { classifyError, cooldownMsFor, cooldownScopeFor, ProviderError, shouldFailover } from './providers/errors.js';
+import { classifyError, cooldownMsFor, cooldownScopeFor, ProviderError, shouldFailover, skipsProvider } from './providers/errors.js';
 import type { ProviderAdapter } from './providers/openai-compat.js';
 import type { ProviderRegistry } from './providers/index.js';
 import type { CooldownTracker, RoutePlan } from './router.js';
@@ -45,7 +45,8 @@ function toAttempt(model: ModelInfo, err: unknown): AttemptRecord {
 function statusFor(err: unknown): number {
   const cls = classifyError(err);
   if (cls === 'rate_limit') return 429;
-  if (cls === 'bad_request') return 400;
+  if (cls === 'bad_request' || cls === 'no_answer') return 400;
+  if (cls === 'too_long') return 413;
   if (cls === 'timeout') return 504;
   return 502;
 }
@@ -79,6 +80,9 @@ function exhaustedMessage(attempts: AttemptRecord[], hint: RetryHint | undefined
       ? `${roughDuration(hint.ms)} 뒤에 ${PROVIDERS[hint.provider].name}부터 다시 쓸 수 있습니다(서비스가 알려 준 시간).`
       : '잠시 뒤에 다시 시도해 주세요. 다른 서비스의 키를 더 넣으면 덜 막힙니다.';
     return `${head} ${tail}`;
+  }
+  if (attempts.every((a) => a.errorClass === 'too_long')) {
+    return '질문이 너무 길거나 사진이 너무 커서 받을 수 있는 모델이 없습니다. 내용을 줄이거나 새 대화에서 다시 물어보세요.';
   }
   return `연결 가능한 모든 제공사가 실패했습니다. 마지막 오류: ${attempts[attempts.length - 1].message}`;
 }
@@ -141,10 +145,9 @@ export async function runWithFallback<T>(
         );
       }
       // 제공사 단위 문제(키, 서버 장애, 타임아웃, 네트워크)는 같은 제공사의 다른 모델도 실패할 가능성이 커서
-      // 그 제공사를 통째로 건너뜁니다. 모델 단위 문제(429 한도, 404)는 그 모델만 건너뜁니다.
+      // 그 제공사를 통째로 건너뜁니다. 모델 단위 문제(429 한도, 404, 글이 너무 김)는 그 모델만 건너뜁니다.
       // 자동 체인은 제공사가 번갈아 나오도록 정렬되어 있으므로 어느 경우든 다음 시도는 보통 다른 제공사입니다.
-      const cls = classifyError(err);
-      if (cls !== 'rate_limit' && cls !== 'not_found') skippedProviders.add(model.provider);
+      if (skipsProvider(err)) skippedProviders.add(model.provider);
     }
   }
 

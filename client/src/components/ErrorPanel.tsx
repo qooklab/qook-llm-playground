@@ -44,6 +44,9 @@ export function ErrorPanel({ message, attempts = [], onRetry, retryLabel = '다�
           서비스가 이 계정이나 키를 정지 또는 제한했다고 알려 왔습니다. 그 서비스의 웹사이트에 로그인해 계정 상태를 확인해 주세요. 그동안 이 서비스는 건너뜁니다.
         </p>
       )}
+      {attempts.some((a) => a.errorClass === 'too_long') && (
+        <p className="mt-2 text-[14px]">질문이나 지금까지의 대화가 이 모델이 한 번에 읽을 수 있는 길이를 넘었습니다. 내용을 줄이거나 새 대화에서 다시 물어보세요.</p>
+      )}
       {attempts.some((a) => a.errorClass === 'not_found') && (
         <p className="mt-2 text-[14px]">이 계정에서 쓸 수 없는 모델입니다. 다른 모델을 골라 보세요.</p>
       )}

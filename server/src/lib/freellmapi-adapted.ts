@@ -9,6 +9,8 @@
 //                        (두 제공사에 필요한 규칙만 남기고 축약)
 //   isAccountSuspendedMessage ← server/src/lib/error-classify.ts isAccountSuspendedError
 //                        (정규식은 그대로, 오류 객체 대신 상태 코드와 메시지를 받도록 바꿈)
+//   isPromptTooLongMessage / isBodySizeLimitMessage ← server/src/lib/error-classify.ts
+//                        isContextTooLargeError, isBodySizeLimitMessage (여기서 쓰는 제공사의 표현 위주로 축약)
 
 /** Retry-After를 얼마나 길게까지 믿을지 (원본은 별도 상수, 여기서는 1시간) */
 const MAX_RETRY_AFTER_MS = 60 * 60 * 1000;
@@ -100,4 +102,47 @@ export function isAccountSuspendedMessage(status: number | undefined, message: s
   }
   if (status === 400) return SUSPENDED_STRONG.test(msg) || SUSPENDED_CODES.test(msg);
   return false;
+}
+
+// "질문이 너무 길다"는 거절입니다. 제공사마다 말도 상태 코드도 다릅니다.
+//   OpenAI 호환: 400 context_length_exceeded "This model's maximum context length is 8192 tokens..."
+//   Gemini:      400 "The input token count (1200000) exceeds the maximum number of tokens allowed"
+//   Groq:        413 "Request too large for model ... on tokens per minute (TPM): Limit 8000, Requested 12000"
+// "limit 8000 input tokens per minute"처럼 분·일 단위 말이 붙으면 크기가 아니라 속도 한도이므로 뺍니다.
+const INPUT_TOKEN_CAP = /\blimit:?\s*(?:of\s+)?([\d,]+)\s+input tokens?\b(?!\s*(?:per\b|\/))/i;
+const INPUT_THROUGHPUT_WORDING = /per (?:minute|min|hour|day)\b|\bi?tp[md]\b|rate.?limit|too many/i;
+
+export function isPromptTooLongMessage(status: number | undefined, message: string): boolean {
+  if (status === 413) return true;
+  const msg = message.toLowerCase();
+  return msg.includes('context_length_exceeded')
+    || msg.includes('contextwindowexceeded')
+    || msg.includes('maximum context length')
+    || msg.includes('context length exceeded')
+    || /exceeds[^.]*context (length|window|size)/.test(msg)
+    || msg.includes('prompt is too long')
+    || msg.includes('input is too long')
+    || /input token count[^.]*exceeds/.test(msg)
+    || /input[^.]*longer than (the )?(max|maximum)/.test(msg)
+    || msg.includes('exceeds the maximum number of tokens')
+    || msg.includes('request too large')
+    || msg.includes('request is too large')
+    || (!INPUT_THROUGHPUT_WORDING.test(msg)
+      && (msg.includes('request is too long') || msg.includes('reduce the length of the messages') || INPUT_TOKEN_CAP.test(msg)))
+    || msg.includes('payload too large')
+    || msg.includes('request entity too large')
+    || msg.includes('request body too large')
+    || msg.includes('content too large')
+    || msg.includes('exceeds max length')
+    || msg.includes('exceeded max context length');
+}
+
+// A size rejection of the HTTP BODY in bytes, not of the prompt in tokens: the model behind it
+// never read the body, so every model of that provider refuses the same bytes.
+// (사진이 큰 요청에서 납니다. 토큰이나 context를 말하면 글 길이 문제로 봅니다.)
+const BYTE_SIZE_AMOUNT = /\b\d[\d,.]*\s*(?:bytes?|[kmg]i?b)\b/i;
+const BODY_SIZE_WORDING = /request body|body (?:size|exceeds)|payload|request entity|content too large/i;
+export function isBodySizeLimitMessage(message: string): boolean {
+  if (/token|context/i.test(message)) return false;
+  return BYTE_SIZE_AMOUNT.test(message) || BODY_SIZE_WORDING.test(message);
 }

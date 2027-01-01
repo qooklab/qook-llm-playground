@@ -241,6 +241,8 @@ export const ERROR_CLASS_LABEL: Record<string, string> = {
   timeout: '시간 초과',
   network: '연결 실패',
   not_found: '모델 없음',
+  too_long: '너무 긺',
+  no_answer: '답 없음',
   bad_request: '요청 오류',
   other: '오류',
 };
