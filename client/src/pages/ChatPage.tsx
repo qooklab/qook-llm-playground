@@ -599,7 +599,7 @@ export function ChatPage({ status }: { status: Status | null }) {
                   중지
                 </button>
               ) : (
-                <button type="submit" disabled={!input.trim() && attachments.length === 0} data-sound="none" className="btn-primary ml-auto pl-4 lg:ml-0">
+                <button type="submit" disabled={!input.trim() && attachments.length === 0} data-sound="none" data-magnet className="btn-primary ml-auto pl-4 lg:ml-0">
                   보내기
                   <span className="cta-dot" aria-hidden>
                     <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">

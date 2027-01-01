@@ -2,7 +2,7 @@
 // 역 하나가 모델 하나이고, 역과 역 사이의 선은 다음 역(서비스)의 색을 띱니다.
 // 넓은 화면에서는 가로로, 좁은 화면에서는 세로로 놓입니다.
 
-import type { CSSProperties } from 'react';
+import { useRef, type CSSProperties, type PointerEvent } from 'react';
 import { findModel, PROVIDERS } from '@qook/shared';
 import { providerColor } from '../lib/providers';
 
@@ -27,7 +27,32 @@ export function RouteMap({ ids, animate }: Props) {
   const stops = ids.map((id) => findModel(id)).filter((m) => m !== undefined);
   if (stops.length === 0) return null;
 
+  const frame = useRef<HTMLDivElement>(null);
+  const tag = useRef<HTMLSpanElement>(null);
+
+  /** 마우스를 올리면 십자선이 따라오고, 선이 지나는 역이 몇 번째 시도인지 알려 줍니다. */
+  const onMove = (e: PointerEvent<HTMLDivElement>) => {
+    const el = frame.current;
+    if (!el || e.pointerType !== 'mouse') return;
+    const box = el.getBoundingClientRect();
+    const x = e.clientX - box.left;
+    const y = e.clientY - box.top;
+    el.style.setProperty('--mx', `${x.toFixed(1)}px`);
+    el.style.setProperty('--my', `${y.toFixed(1)}px`);
+    // 가로 노선이면 좌우 위치로, 세로 노선이면 위아래 위치로 역을 찾습니다.
+    const items = [...el.querySelectorAll<HTMLElement>('li')];
+    const row = items.length > 1 && items[1].offsetTop === items[0].offsetTop;
+    const index = items.findIndex((li) => {
+      const r = li.getBoundingClientRect();
+      return row ? e.clientX >= r.left && e.clientX < r.right : e.clientY >= r.top && e.clientY < r.bottom;
+    });
+    if (tag.current) tag.current.textContent = index >= 0 ? `${index + 1}번째 시도` : '';
+    el.classList.toggle('is-on', index >= 0);
+    el.classList.toggle('is-flipped', x > box.width - 96);
+  };
+
   return (
+    <div ref={frame} className="measure" onPointerMove={onMove} onPointerLeave={() => frame.current?.classList.remove('is-on')}>
     <ol className={`route-map flex flex-col md:flex-row ${animate ? 'route-animate' : ''}`} aria-label="자동 선택이 시도하는 순서">
       {stops.map((m, i) => {
         const next = stops[i + 1];
@@ -57,5 +82,9 @@ export function RouteMap({ ids, animate }: Props) {
         );
       })}
     </ol>
+      <span className="measure-line measure-line-h" aria-hidden />
+      <span className="measure-line measure-line-v" aria-hidden />
+      <span ref={tag} className="measure-tag" aria-hidden />
+    </div>
   );
 }

@@ -296,7 +296,7 @@ export function ComparePage({ status }: { status: Status | null }) {
           />
         </label>
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <button type="button" onClick={compare} disabled={!prompt.trim() || busy} data-sound="none" className="btn-primary pl-4">
+          <button type="button" onClick={compare} disabled={!prompt.trim() || busy} data-sound="none" data-magnet className="btn-primary pl-4">
             {busy ? '답변 받는 중' : '두 모델에 보내기'}
             <span className="cta-dot" aria-hidden>
               <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">

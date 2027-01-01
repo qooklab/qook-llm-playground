@@ -73,7 +73,7 @@ export function App() {
                 onClick={() => go(id)}
                 data-sound="none"
                 aria-current={tab === id ? 'page' : undefined}
-                className={`relative py-2 text-[14px] ${tab === id ? 'font-semibold text-ink' : 'text-muted hover:text-accent'}`}
+                className={`corners relative py-2 text-[14px] ${tab === id ? 'font-semibold text-ink' : 'text-muted hover:text-accent'}`}
               >
                 {label}
                 {tab === id && <span aria-hidden className="absolute -bottom-0.5 left-0 size-1 rounded-full bg-accent" />}
