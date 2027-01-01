@@ -667,3 +667,49 @@ body {
     opacity: 1;
   }
 }
+
+/* 빨간 점: 마우스를 따라다닙니다 (lib/pointerFx.ts의 installCursorDot, qook-vqd의 precision-cursor가 바탕).
+   누를 수 있는 것 위에서는 옅은 원으로 커집니다. 원래 마우스 화살표는 그대로 둡니다. */
+.cursor-dot {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1100;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.cursor-dot[data-visible='true'] {
+  opacity: 1;
+}
+.cursor-dot > span {
+  position: absolute;
+  top: -3.5px;
+  left: -3.5px;
+  display: block;
+  width: 7px;
+  height: 7px;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: var(--accent);
+  transition:
+    width 0.25s,
+    height 0.25s,
+    top 0.25s,
+    left 0.25s,
+    background-color 0.25s,
+    border-color 0.25s;
+}
+.cursor-dot[data-interactive='true'] > span {
+  top: -19px;
+  left: -19px;
+  width: 38px;
+  height: 38px;
+  border-color: #c82e2555;
+  background: #c82e2514;
+}
+@media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) {
+  .cursor-dot {
+    display: none;
+  }
+}
