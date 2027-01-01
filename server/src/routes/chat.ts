@@ -85,6 +85,10 @@ function sendFailure(res: Response, err: unknown): void {
     if (err.attempts.length > 0) {
       res.setHeader('X-Fallback-Attempts', String(err.attempts.length));
     }
+    // 한도 초과이고 제공사가 시간을 알려 줬으면, 표준 헤더로 그대로 전합니다.
+    if (err.status === 429 && err.retryAfterMs !== undefined) {
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil(err.retryAfterMs / 1000))));
+    }
     res.status(err.status).json(errorBody(err.message, 'upstream_error', 'upstream_failed', { attempts: err.attempts }));
     return;
   }

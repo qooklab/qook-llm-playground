@@ -213,6 +213,81 @@ describe('POST /v1/chat/completions', () => {
     expect(calls[0].provider).toBe('groq');
   });
 
+  it('계정 정지를 400으로 알리는 제공사(Groq)도 요청 오류가 아니라 정지로 보고 전환한다', async () => {
+    const { post, calls } = await start(BOTH, (p, m) =>
+      p === 'groq' ? { status: 400, body: { error: { message: 'Organization has been restricted. Please reach out to support.' } } } : completion('ok', m),
+      { autoOrder: ['groq/openai/gpt-oss-120b', 'groq/openai/gpt-oss-20b', 'gemini/gemini-3.8-flash'] },
+    );
+    const res = await post({ messages: msgs });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-fallback-trail')).toBe('groq/openai/gpt-oss-120b=suspended');
+    // 같은 계정의 다른 Groq 모델은 시도하지 않습니다.
+    expect(calls.map((c) => c.provider)).toEqual(['groq', 'gemini']);
+  });
+
+  it('Google의 정지된 키(403 "has been suspended")도 정지로 본다', async () => {
+    const { post } = await start(BOTH, (p, m) =>
+      p === 'gemini'
+        ? { status: 403, body: [{ error: { code: 403, message: "Permission denied: Consumer 'api_key:abc' has been suspended.", status: 'PERMISSION_DENIED' } }] }
+        : completion('ok', m),
+    );
+    const res = await post({ messages: msgs });
+    expect(res.headers.get('x-fallback-trail')).toBe('gemini/gemini-3.8-flash=suspended');
+  });
+
+  it('평범한 400은 "restricted" 같은 낱말이 있어도 정지로 보지 않는다', async () => {
+    const { post, calls } = await start(BOTH, () => ({ status: 400, body: { error: { message: 'This parameter is restricted to a maximum of 4 values' } } }));
+    const res = await post({ messages: msgs });
+    expect(res.status).toBe(400);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('키 오류는 그 서비스의 모든 모델을 쉬게 해서, 다음 요청에서 같은 서비스의 다른 모델도 뒤로 밀린다', async () => {
+    const { post, calls } = await start(BOTH, (p, m) => (p === 'gemini' ? { status: 401, body: { error: { message: 'bad key' } } } : completion('ok', m)), {
+      // Gemini 두 모델이 Groq보다 앞에 오는 순서
+      autoOrder: ['gemini/gemini-3.8-flash', 'gemini/gemini-3.5-flash-lite', 'groq/openai/gpt-oss-120b'],
+    });
+    await post({ messages: msgs });
+    expect(calls.map((c) => c.model)).toEqual(['gemini-3.8-flash', 'openai/gpt-oss-120b']);
+    calls.length = 0;
+    const second = await post({ messages: msgs });
+    expect(second.headers.get('x-fallback-attempts')).toBeNull();
+    expect(calls.map((c) => c.model)).toEqual(['openai/gpt-oss-120b']);
+  });
+
+  it('한도 초과는 그 모델만 쉬게 해서, 다음 요청에서 같은 서비스의 다른 모델은 그대로 먼저 시도한다', async () => {
+    const { post, calls } = await start({ gemini: 'gm' }, (_p, m) => (m === 'gemini-3.8-flash' ? { status: 429, body: {} } : completion('ok', m)));
+    await post({ messages: msgs });
+    calls.length = 0;
+    await post({ messages: msgs });
+    expect(calls.map((c) => c.model)).toEqual(['gemini-3.5-flash-lite']);
+  });
+
+  it('모두 한도에 걸리면 쉬는 중이라고 알리고, 서비스가 알려 준 가장 이른 시간을 Retry-After로 돌려준다', async () => {
+    const { post } = await start(BOTH, (p) => ({ status: 429, body: { error: { message: 'quota' } }, headers: p === 'groq' ? { 'retry-after': '150' } : { 'retry-after': '600' } }));
+    const res = await post({ messages: msgs });
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('150');
+    const body = await res.json();
+    expect(body.error.message).toContain('서비스 2곳이 모두 한도에 걸려 쉬는 중');
+    expect(body.error.message).toContain('약 3분 뒤에 Groq부터');
+  });
+
+  it('모두 한도에 걸렸는데 시간을 알려 준 곳이 없으면 시간을 지어내지 않는다', async () => {
+    const { post } = await start(BOTH, () => ({ status: 429, body: {} }));
+    const res = await post({ messages: msgs });
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBeNull();
+    expect((await res.json()).error.message).toContain('잠시 뒤에 다시 시도');
+  });
+
+  it('한도 초과와 장애가 섞여 있으면 쉬는 중 안내 대신 마지막 오류를 알려 준다', async () => {
+    const { post } = await start(BOTH, (p) => (p === 'gemini' ? { status: 429, body: {}, headers: { 'retry-after': '20' } } : { status: 500, body: {} }));
+    const res = await post({ messages: msgs });
+    expect(res.headers.get('retry-after')).toBeNull();
+    expect((await res.json()).error.message).toContain('연결 가능한 모든 제공사가 실패했습니다');
+  });
+
   it('max_tokens를 생각하는 데 다 써서 답이 비면(finish_reason=length) 장애가 아니라 400으로 알려 준다', async () => {
     const { post, calls } = await start(BOTH, (_p, m) => ({
       status: 200,

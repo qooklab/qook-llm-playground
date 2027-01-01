@@ -39,6 +39,11 @@ export function ErrorPanel({ message, attempts = [], onRetry, retryLabel = '다�
           </a>
         </p>
       )}
+      {attempts.some((a) => a.errorClass === 'suspended') && (
+        <p className="mt-2 text-[14px]">
+          서비스가 이 계정이나 키를 정지 또는 제한했다고 알려 왔습니다. 그 서비스의 웹사이트에 로그인해 계정 상태를 확인해 주세요. 그동안 이 서비스는 건너뜁니다.
+        </p>
+      )}
       {attempts.some((a) => a.errorClass === 'not_found') && (
         <p className="mt-2 text-[14px]">이 계정에서 쓸 수 없는 모델입니다. 다른 모델을 골라 보세요.</p>
       )}

@@ -235,6 +235,7 @@ export async function transcribe(audio: Blob): Promise<string> {
 export const ERROR_CLASS_LABEL: Record<string, string> = {
   rate_limit: '한도 초과',
   auth: '키 오류',
+  suspended: '계정 정지',
   billing: '결제 필요',
   server: '제공사 장애',
   timeout: '시간 초과',

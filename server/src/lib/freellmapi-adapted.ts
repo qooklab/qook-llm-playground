@@ -7,6 +7,8 @@
 //   safeHeaderValue    ← server/src/lib/header-value.ts (그대로)
 //   isRetryableStatus / isRetryableMessage ← server/src/lib/error-classify.ts isRetryableError
 //                        (두 제공사에 필요한 규칙만 남기고 축약)
+//   isAccountSuspendedMessage ← server/src/lib/error-classify.ts isAccountSuspendedError
+//                        (정규식은 그대로, 오류 객체 대신 상태 코드와 메시지를 받도록 바꿈)
 
 /** Retry-After를 얼마나 길게까지 믿을지 (원본은 별도 상수, 여기서는 1시간) */
 const MAX_RETRY_AFTER_MS = 60 * 60 * 1000;
@@ -73,4 +75,29 @@ export function isRetryableMessage(message: string): boolean {
     || msg.includes('fetch failed')
     || msg.includes('unavailable')
     || msg.includes('internal server error');
+}
+
+// 계정이나 키가 정지·제한되었다는 답입니다. 제공사마다 말이 다릅니다.
+//   Google: 403 "Consumer 'api_key:...' has been suspended"
+//   Groq:   400 "Organization has been restricted"
+// A 400 only counts with the strong past-tense verdict ("has been suspended/restricted/..."),
+// so the wording of an ordinary payload rejection can never condemn a key.
+const SUSPENDED_SUBJECT = String.raw`(?:plan|account|subscription|organi[sz]ation|org|(?:api[ _-]?)?key|consumer(?:\s+['"\x60][^'"\x60\s]{1,200}['"\x60])?)`;
+const SUSPENDED_ANY = new RegExp(
+  String.raw`\b${SUSPENDED_SUBJECT}\s+(?:is|has\s+been|was)\s+(?:temporarily\s+|permanently\s+)?(?:disabled|suspended|banned|deactivated)\b` +
+    String.raw`|\bapi[ _-]?key\s+(?:suspended|banned|deactivated)\b`,
+);
+const SUSPENDED_STRONG = new RegExp(
+  String.raw`\b${SUSPENDED_SUBJECT}\s+has\s+been\s+(?:temporarily\s+|permanently\s+)?(?:disabled|suspended|banned|deactivated|restricted|terminated)\b`,
+);
+const SUSPENDED_CODES = /\b(?:consumer_suspended|organization_restricted|account_deactivated|account_suspended)\b/;
+
+/** 403이면 정지를 뜻하는 여러 표현을, 400이면 확정된 표현("has been ...")만 정지로 봅니다. */
+export function isAccountSuspendedMessage(status: number | undefined, message: string): boolean {
+  const msg = message.toLowerCase();
+  if (status === 403) {
+    return SUSPENDED_ANY.test(msg) || SUSPENDED_STRONG.test(msg) || SUSPENDED_CODES.test(msg) || msg.includes('due to abuse');
+  }
+  if (status === 400) return SUSPENDED_STRONG.test(msg) || SUSPENDED_CODES.test(msg);
+  return false;
 }

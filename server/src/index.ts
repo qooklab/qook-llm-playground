@@ -20,6 +20,7 @@ app.listen(config.port, config.host, () => {
   for (const p of Object.values(PROVIDERS)) {
     console.log(`  ${p.name.padEnd(14)} ${registry.has(p.id) ? '사용 가능' : `키 없음 (${p.envKey})`}`);
   }
+  for (const problem of config.keyProblems ?? []) console.log(`  ⚠ ${problem}`);
   if (registry.size === 0) {
     console.log('  ⚠ 키가 하나도 없습니다. .env.example을 .env로 복사하고 키를 넣으세요.');
   }

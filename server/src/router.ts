@@ -22,30 +22,44 @@ export interface RoutePlan {
   candidates: ModelInfo[];
 }
 
-/** 메모리 쿨다운: '<제공사>/<모델>' → 다시 써도 되는 시각(ms) */
+/**
+ * 메모리 쿨다운: 다시 써도 되는 시각(ms)을 모델별, 서비스별로 기억합니다.
+ * 서비스 단위는 키·결제·정지처럼 그 서비스의 모든 모델에 해당하는 문제에 씁니다.
+ */
 export class CooldownTracker {
   private readonly until = new Map<string, number>();
+  private readonly providerUntil = new Map<ProviderId, number>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  set(model: ModelInfo, ms: number): void {
+  set(model: ModelInfo, ms: number, scope: 'model' | 'provider' = 'model'): void {
     if (ms <= 0) return;
-    const prev = this.until.get(model.id) ?? 0;
-    this.until.set(model.id, Math.max(prev, this.now() + ms));
+    const at = this.now() + ms;
+    if (scope === 'provider') {
+      this.providerUntil.set(model.provider, Math.max(this.providerUntil.get(model.provider) ?? 0, at));
+    } else {
+      this.until.set(model.id, Math.max(this.until.get(model.id) ?? 0, at));
+    }
+  }
+
+  /** 이 모델을 다시 써도 되는 시각. 쉬는 중이 아니면 undefined. */
+  readyAt(model: ModelInfo): number | undefined {
+    const now = this.now();
+    const own = this.until.get(model.id);
+    if (own !== undefined && own <= now) this.until.delete(model.id);
+    const shared = this.providerUntil.get(model.provider);
+    if (shared !== undefined && shared <= now) this.providerUntil.delete(model.provider);
+    const at = Math.max(own ?? 0, shared ?? 0);
+    return at > now ? at : undefined;
   }
 
   isCooling(model: ModelInfo): boolean {
-    const t = this.until.get(model.id);
-    if (t === undefined) return false;
-    if (t <= this.now()) {
-      this.until.delete(model.id);
-      return false;
-    }
-    return true;
+    return this.readyAt(model) !== undefined;
   }
 
   clear(): void {
     this.until.clear();
+    this.providerUntil.clear();
   }
 }
 
