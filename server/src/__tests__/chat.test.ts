@@ -2,7 +2,15 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ChatCompletionResponse, ProviderId } from '@qook/shared';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { findModel } from '@qook/shared';
 import { createApp } from '../app.js';
+import { runWithFallback } from '../fallback.js';
+import { ProviderError } from '../providers/errors.js';
+import { createRegistry } from '../providers/index.js';
+import { CooldownTracker } from '../router.js';
 import type { AppConfig } from '../env.js';
 
 type Reply = { status: number; body?: unknown; headers?: Record<string, string>; sse?: string[]; delayMs?: number };
@@ -18,6 +26,8 @@ let speechReply: { status: number; body: unknown } = { status: 200, body: { text
 /** 제공사 대신 응답하는 가짜 fetch. 호출 기록도 남깁니다. */
 function mockFetch(script: Script) {
   const calls: Array<{ provider: string; model: string; auth: string | null }> = [];
+  /** 제공사에 보낸 본문 그대로 */
+  const bodies: Array<Record<string, unknown>> = [];
   const impl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const provider: ProviderId = url.includes('groq.com') ? 'groq' : url.includes('openrouter.ai') ? 'openrouter' : url.includes('cohere.ai') ? 'cohere' : 'gemini';
@@ -36,6 +46,7 @@ function mockFetch(script: Script) {
       return new Response(JSON.stringify(speechReply.body), { status: speechReply.status });
     }
     const body = JSON.parse(String(init?.body));
+    bodies.push(body);
     calls.push({ provider, model: body.model, auth: new Headers(init?.headers).get('authorization') });
     const r = script(provider, body.model, Boolean(body.stream));
     if (r.delayMs) {
@@ -54,7 +65,7 @@ function mockFetch(script: Script) {
     }
     return new Response(JSON.stringify(r.body ?? {}), { status: r.status, headers: { 'content-type': 'application/json', ...r.headers } });
   }) as typeof fetch;
-  return { impl, calls };
+  return { impl, calls, bodies };
 }
 
 function completion(text: string, model: string): Reply {
@@ -103,7 +114,7 @@ async function start(keys: AppConfig['apiKeys'], script: Script, extra: Partial<
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
     });
-  return { base, post, calls: fetchMock.calls };
+  return { base, post, calls: fetchMock.calls, bodies: fetchMock.bodies };
 }
 
 const msgs = [{ role: 'user', content: '안녕하세요' }];
@@ -455,6 +466,113 @@ describe('POST /v1/chat/completions', () => {
     const { post } = await start(BOTH, (_p, m) => completion('ok', m), { appToken: 'secret' });
     expect((await post({ messages: msgs })).status).toBe(401);
     expect((await post({ messages: msgs }, { authorization: 'Bearer secret' })).status).toBe(200);
+  });
+});
+
+describe('스트리밍에서 생각만 한 답', () => {
+  const piece = (delta: object, finish: string | null = null) =>
+    JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta, finish_reason: finish }] });
+  const thinkOnly: Reply = { status: 200, sse: [piece({ reasoning: '음...' }), piece({ reasoning: '생각 중' }), piece({}, 'length'), '[DONE]'] };
+
+  it('auto: 답 없이 생각만 하다 끝난 스트림은 다른 모델로 넘어간다', async () => {
+    const { post, calls } = await start(BOTH, (p) => (p === 'gemini' ? thinkOnly : { status: 200, sse: [piece({ content: '안녕' }), '[DONE]'] }));
+    const res = await post({ messages: msgs, stream: true });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-routed-via')).toBe('groq/openai/gpt-oss-120b');
+    expect(res.headers.get('x-fallback-trail')).toBe('gemini/gemini-3.8-flash=no_answer');
+    expect(await res.text()).toContain('안녕');
+    expect(calls.map((c) => c.model)).toEqual(['gemini-3.8-flash', 'openai/gpt-oss-120b']);
+  });
+
+  it('생각하는 조각 뒤에 답이 오면 생각 조각도 빠짐없이 전달한다', async () => {
+    const { post } = await start({ groq: 'gk' }, () => ({ status: 200, sse: [piece({ reasoning: '생각' }), piece({ content: '답' }), '[DONE]'] }));
+    const text = await (await post({ messages: msgs, stream: true })).text();
+    expect(text.indexOf('생각')).toBeGreaterThan(-1);
+    expect(text.indexOf('답')).toBeGreaterThan(text.indexOf('생각'));
+  });
+
+  it('직접 고른 모델이 생각만 하다 끝나면 빈 답 대신 400과 max_tokens 안내를 돌려준다', async () => {
+    const { post } = await start(BOTH, () => thinkOnly);
+    const res = await post({ model: 'groq/openai/gpt-oss-20b', messages: msgs, stream: true });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toContain('max_tokens');
+  });
+});
+
+describe('하루 한도와 쉬는 시간', () => {
+  const daily = { status: 429, body: { error: { message: 'Quota exceeded for metric generate_content_free_tier_requests, limit: 20, per day' } } };
+
+  it('하루 한도를 다 쓴 모델은 30초가 아니라 초기화 시각까지 쉬고, 언제 풀리는지 알려 준다', async () => {
+    const { post } = await start({ gemini: 'gm' }, () => daily);
+    const res = await post({ messages: msgs });
+    expect(res.status).toBe(429);
+    // 다음 자정까지이므로 1분에서 24시간 사이입니다.
+    const wait = Number(res.headers.get('retry-after'));
+    expect(wait).toBeGreaterThanOrEqual(60);
+    expect(wait).toBeLessThanOrEqual(24 * 3600);
+    expect((await res.json()).error.message).toContain('하루 한도가 초기화되는 시각');
+  });
+
+  it('Groq의 "Upgrade to Dev Tier today" 문구는 하루 한도로 보지 않는다', async () => {
+    const { post } = await start({ groq: 'gk' }, () => ({
+      status: 429,
+      body: { error: { message: 'Rate limit reached on tokens per minute (TPM): Limit 8000. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com' } },
+    }));
+    const res = await post({ messages: msgs });
+    expect(res.headers.get('retry-after')).toBeNull();
+    expect((await res.json()).error.message).toContain('잠시 뒤에 다시 시도');
+  });
+
+  it('모델 없음이 세 번 이어지면 10분이 아니라 하루 쉬게 하고, 그 사이 답을 받으면 다시 센다', () => {
+    let now = 1_000_000;
+    const cooldowns = new CooldownTracker(() => now);
+    const registry = createRegistry({ port: 0, host: '127.0.0.1', apiKeys: { groq: 'gk' }, upstreamTimeoutMs: 1000 });
+    const model = findModel('groq/openai/gpt-oss-120b')!;
+    const plan = { auto: false, candidates: [model] };
+    const fail = () => runWithFallback(plan, registry, cooldowns, async () => { throw new ProviderError('no such model', 'groq', model.upstreamId, 404); }, () => now).catch(() => undefined);
+    return (async () => {
+      await fail();
+      expect(cooldowns.readyAt(model)).toBe(now + 10 * 60_000);
+      await fail();
+      await runWithFallback(plan, registry, cooldowns, async () => 'ok', () => now);
+      await fail();
+      await fail();
+      expect(cooldowns.readyAt(model)).toBe(now + 10 * 60_000);
+      await fail();
+      expect(cooldowns.readyAt(model)).toBe(now + 24 * 60 * 60_000);
+    })();
+  });
+
+  it('긴 쿨다운은 파일에 적어 서버를 다시 켜도 이어 가고, 짧은 쿨다운은 적지 않는다', () => {
+    const file = path.join(os.tmpdir(), `qook-cooldowns-${process.pid}-${Date.now()}.json`);
+    let now = 5_000_000;
+    const first = new CooldownTracker(() => now, file);
+    const gemini = findModel('gemini/gemini-3.8-flash')!;
+    const groq = findModel('groq/openai/gpt-oss-120b')!;
+    first.set(gemini, 24 * 60 * 60_000, 'provider');
+    first.set(groq, 30_000);
+    const second = new CooldownTracker(() => now, file);
+    expect(second.isCooling(findModel('gemini/gemini-3.5-flash-lite')!)).toBe(true);
+    expect(second.isCooling(groq)).toBe(false);
+    // 시간이 지난 기록은 읽지 않습니다.
+    now += 25 * 60 * 60_000;
+    expect(new CooldownTracker(() => now, file).isCooling(gemini)).toBe(false);
+    fs.rmSync(file, { force: true });
+  });
+});
+
+describe('생각 깊이', () => {
+  it('reasoning_effort는 그 값을 받는 모델(GPT-OSS)에만 넘기고, 다른 모델에는 넘기지 않는다', async () => {
+    const { post, bodies } = await start(BOTH, (_p, m) => completion('ok', m));
+    await post({ model: 'groq/openai/gpt-oss-120b', messages: msgs, reasoning_effort: 'low' });
+    await post({ model: 'gemini/gemini-3.5-flash-lite', messages: msgs, reasoning_effort: 'low' });
+    expect(bodies[0].reasoning_effort).toBe('low');
+    expect('reasoning_effort' in bodies[1]).toBe(false);
+  });
+
+  it('모르는 값은 400', async () => {
+    const { post } = await start(BOTH, (_p, m) => completion('ok', m));
+    expect((await post({ messages: msgs, reasoning_effort: 'max' })).status).toBe(400);
   });
 });
 

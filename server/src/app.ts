@@ -18,6 +18,8 @@ export interface AppDeps {
   clientDist?: string;
   /** 이번 달 요청 수를 저장할 파일 */
   usageFile?: string;
+  /** 긴 쿨다운(하루 한도, 결제, 정지)을 저장할 파일 */
+  cooldownFile?: string;
 }
 
 export interface AppHandle {
@@ -35,7 +37,7 @@ function tokenMatches(given: string, expected: string): boolean {
 
 export function createApp(config: AppConfig, deps: AppDeps = {}): AppHandle {
   const registry = createRegistry(config, deps.fetch);
-  const cooldowns = new CooldownTracker();
+  const cooldowns = new CooldownTracker(Date.now, deps.cooldownFile);
   const usage = new UsageTracker(Date.now, deps.usageFile);
   const app = express();
 

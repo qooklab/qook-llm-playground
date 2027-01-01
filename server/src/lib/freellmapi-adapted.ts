@@ -11,9 +11,10 @@
 //                        (정규식은 그대로, 오류 객체 대신 상태 코드와 메시지를 받도록 바꿈)
 //   isPromptTooLongMessage / isBodySizeLimitMessage ← server/src/lib/error-classify.ts
 //                        isContextTooLargeError, isBodySizeLimitMessage (여기서 쓰는 제공사의 표현 위주로 축약)
+//   isDailyQuotaMessage ← server/src/lib/error-classify.ts isDailyQuotaExhaustedError (메시지 규칙 그대로)
 
-/** Retry-After를 얼마나 길게까지 믿을지 (원본은 별도 상수, 여기서는 1시간) */
-const MAX_RETRY_AFTER_MS = 60 * 60 * 1000;
+/** Retry-After를 얼마나 길게까지 믿을지. 하루 한도에 걸리면 몇 시간 뒤를 알려 주기도 해서 하루까지 믿습니다. */
+const MAX_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
 
 /** Retry-After 헤더 값을 밀리초로 바꿉니다. 초 단위 숫자와 HTTP 날짜를 모두 받습니다. */
 export function parseRetryAfterMs(value: string | null | undefined): number | undefined {
@@ -145,4 +146,16 @@ const BODY_SIZE_WORDING = /request body|body (?:size|exceeds)|payload|request en
 export function isBodySizeLimitMessage(message: string): boolean {
   if (/token|context/i.test(message)) return false;
   return BYTE_SIZE_AMOUNT.test(message) || BODY_SIZE_WORDING.test(message);
+}
+
+// 하루 한도를 다 썼다는 답입니다. 분당 한도와 달리 30초 뒤에 다시 보내도 소용이 없습니다.
+// Requires BOTH a daily marker and a quota/allocation marker so an ordinary per-minute 429 never matches.
+// Groq ends every limit error with "Need more tokens? Upgrade to Dev Tier today at …". That "today" is
+// sales copy, not a window, so it is cut before looking for a daily marker.
+const UPGRADE_UPSELL = /\bupgrade to [^.?!]*?\btoday\b/g;
+
+export function isDailyQuotaMessage(message: string): boolean {
+  const msg = message.toLowerCase().replace(UPGRADE_UPSELL, '');
+  if (!/daily|per[ -_]?day|\btoday\b/.test(msg)) return false;
+  return /allocation|quota|limit|exhaust|used up/.test(msg);
 }

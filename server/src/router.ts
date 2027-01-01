@@ -3,6 +3,8 @@
 //   - auto: catalog의 autoPriority 순서대로, 키가 있는 제공사의 모델만 후보로 둡니다.
 //   - 직접 선택: 그 모델 하나만 후보로 둡니다 (전환하지 않음).
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { autoChain, findModel, isAutoModel, PROVIDERS, type ModelInfo, type ProviderId } from '@qook/shared';
 import type { ProviderRegistry } from './providers/index.js';
 
@@ -22,15 +24,60 @@ export interface RoutePlan {
   candidates: ModelInfo[];
 }
 
+/** 이보다 짧게 남은 쿨다운은 파일에 적지 않습니다 (서버가 다시 켜질 즈음이면 이미 풀립니다). */
+const PERSIST_MIN_MS = 5 * 60_000;
+
+interface SavedCooldowns {
+  models: Record<string, number>;
+  providers: Record<string, number>;
+}
+
 /**
- * 메모리 쿨다운: 다시 써도 되는 시각(ms)을 모델별, 서비스별로 기억합니다.
+ * 쿨다운: 다시 써도 되는 시각(ms)을 모델별, 서비스별로 기억합니다.
  * 서비스 단위는 키·결제·정지처럼 그 서비스의 모든 모델에 해당하는 문제에 씁니다.
+ * file을 주면 긴 쿨다운(하루 한도, 결제, 정지)을 파일에 적어 서버를 다시 켜도 이어 갑니다.
  */
 export class CooldownTracker {
   private readonly until = new Map<string, number>();
   private readonly providerUntil = new Map<ProviderId, number>();
+  /** 모델별로 '모델 없음'이 연달아 난 횟수 */
+  private readonly notFound = new Map<string, number>();
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly file?: string,
+  ) {
+    this.load();
+  }
+
+  private load(): void {
+    if (!this.file) return;
+    try {
+      const saved = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Partial<SavedCooldowns>;
+      const now = this.now();
+      for (const [id, at] of Object.entries(saved.models ?? {})) {
+        if (typeof at === 'number' && at > now && findModel(id)) this.until.set(id, at);
+      }
+      for (const [id, at] of Object.entries(saved.providers ?? {})) {
+        if (typeof at === 'number' && at > now && id in PROVIDERS) this.providerUntil.set(id as ProviderId, at);
+      }
+    } catch {
+      /* 파일이 없거나 깨졌으면 쉬는 것 없이 시작합니다 */
+    }
+  }
+
+  private save(): void {
+    if (!this.file) return;
+    const keep = this.now() + PERSIST_MIN_MS;
+    const long = <K extends string>(map: Map<K, number>) => Object.fromEntries([...map].filter(([, at]) => at > keep));
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      const data: SavedCooldowns = { models: long(this.until), providers: long(this.providerUntil) };
+      fs.writeFileSync(this.file, JSON.stringify(data, null, 2));
+    } catch {
+      /* 저장할 수 없는 환경이면 메모리 값만 씁니다 */
+    }
+  }
 
   set(model: ModelInfo, ms: number, scope: 'model' | 'provider' = 'model'): void {
     if (ms <= 0) return;
@@ -40,6 +87,7 @@ export class CooldownTracker {
     } else {
       this.until.set(model.id, Math.max(this.until.get(model.id) ?? 0, at));
     }
+    if (ms > PERSIST_MIN_MS) this.save();
   }
 
   /** 이 모델을 다시 써도 되는 시각. 쉬는 중이 아니면 undefined. */
@@ -57,9 +105,23 @@ export class CooldownTracker {
     return this.readyAt(model) !== undefined;
   }
 
+  /** '모델 없음'이 또 났음을 적고, 연달아 몇 번째인지 돌려줍니다. */
+  noteNotFound(model: ModelInfo): number {
+    const count = (this.notFound.get(model.id) ?? 0) + 1;
+    this.notFound.set(model.id, count);
+    return count;
+  }
+
+  /** 답을 받았으면 연속 기록을 지웁니다. */
+  noteSuccess(model: ModelInfo): void {
+    this.notFound.delete(model.id);
+  }
+
   clear(): void {
     this.until.clear();
     this.providerUntil.clear();
+    this.notFound.clear();
+    this.save();
   }
 }
 

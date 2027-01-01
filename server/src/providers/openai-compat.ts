@@ -2,7 +2,7 @@
 // 구조는 freellmapi의 OpenAICompatProvider(server/src/providers/openai-compat.ts)와
 // BaseProvider(server/src/providers/base.ts)를 참고해 필요한 부분만 새로 작성했습니다.
 
-import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage, ProviderId, QuotaInfo } from '@qook/shared';
+import type { ChatCompletionChunk, ChatCompletionResponse, ChatMessage, ProviderId, QuotaInfo, ReasoningEffort } from '@qook/shared';
 import { parseRetryAfterMs } from '../lib/freellmapi-adapted.js';
 import { ProviderError } from './errors.js';
 
@@ -13,6 +13,8 @@ export interface CallOptions {
   max_tokens?: number;
   /** 클라이언트 연결이 끊기면 업스트림 요청도 멈춥니다. */
   signal?: AbortSignal;
+  /** 생각 깊이. 이 설정을 받는 모델에만 넘깁니다 (chat.ts가 catalog를 보고 정합니다). */
+  reasoningEffort?: ReasoningEffort;
   /** 스트리밍에서 첫 조각을 기다리는 시간. 넘으면 시간 초과로 실패해서 다음 후보로 넘어갈 수 있습니다. */
   firstTokenTimeoutMs?: number;
 }
@@ -20,7 +22,7 @@ export interface CallOptions {
 export interface ProviderAdapter {
   id: ProviderId;
   chat(model: string, messages: ChatMessage[], opts: CallOptions): Promise<{ response: ChatCompletionResponse; quota?: QuotaInfo }>;
-  /** 첫 조각을 받은 뒤에 돌려줍니다. 첫 조각 전의 실패는 여기서 던집니다. */
+  /** 답의 첫 글자를 받은 뒤에 돌려줍니다. 그 전의 실패(생각만 하다 끝난 경우 포함)는 여기서 던집니다. */
   stream(model: string, messages: ChatMessage[], opts: CallOptions): Promise<{ chunks: AsyncGenerator<ChatCompletionChunk>; quota?: QuotaInfo }>;
 }
 
@@ -75,6 +77,7 @@ export class OpenAICompatProvider implements ProviderAdapter {
     };
     if (opts.temperature !== undefined) body.temperature = opts.temperature;
     if (opts.max_tokens !== undefined) body.max_tokens = opts.max_tokens;
+    if (opts.reasoningEffort !== undefined) body.reasoning_effort = opts.reasoningEffort;
     return JSON.stringify(body);
   }
 
@@ -196,23 +199,52 @@ export class OpenAICompatProvider implements ProviderAdapter {
 
     const chunks = readSse(res.body);
     const self = this;
-    // 첫 조각을 미리 읽어서, 시작 직후의 실패도 전환 루프가 처리할 수 있게 합니다.
-    let first: IteratorResult<ChatCompletionChunk>;
-    try {
-      first = await chunks.next();
-    } catch (err) {
-      clear();
-      throw err instanceof ProviderError ? err : self.transportError(model, err, controller);
+    // 답의 첫 글자가 나올 때까지 미리 읽어 둡니다. 시작 직후의 실패뿐 아니라, 생각만 하다
+    // 답 없이 끝난 경우도 응답을 보내기 전이라 전환 루프가 다른 모델로 넘길 수 있습니다.
+    // (freellmapi #2535와 같은 취지. 생각하는 조각이 오는 동안은 살아 있는 것이므로, 첫 조각 뒤에는
+    //  첫 글자 제한 시간이 아니라 조각 사이 제한 시간을 씁니다.)
+    const held: ChatCompletionChunk[] = [];
+    let finish: string | null = null;
+    while (true) {
+      let next: IteratorResult<ChatCompletionChunk>;
+      try {
+        next = await chunks.next();
+      } catch (err) {
+        clear();
+        throw err instanceof ProviderError ? err : self.transportError(model, err, controller);
+      }
+      if (next.done) {
+        clear();
+        controller.abort();
+        if (finish === 'length') {
+          throw new ProviderError(
+            `max_tokens가 너무 작아 ${this.s.name} 모델이 답을 쓰기 전에 멈췄습니다. max_tokens를 늘리거나 빼고 다시 보내세요.`,
+            this.id,
+            model,
+            undefined,
+            undefined,
+            'cutoff',
+          );
+        }
+        throw new ProviderError(
+          held.length > 0 ? `${this.s.name} 모델이 답 없이 끝났습니다` : `${this.s.name}가 빈 스트림을 보냈습니다`,
+          this.id,
+          model,
+          undefined,
+          undefined,
+          'empty',
+        );
+      }
+      reset(STREAM_IDLE_MS);
+      held.push(next.value);
+      const choice = next.value.choices?.[0];
+      finish = choice?.finish_reason ?? finish;
+      if (typeof choice?.delta?.content === 'string' && choice.delta.content.length > 0) break;
     }
-    if (first.done) {
-      clear();
-      throw new ProviderError(`${this.s.name}가 빈 스트림을 보냈습니다`, this.id, model, undefined, undefined, 'empty');
-    }
-    reset(STREAM_IDLE_MS);
 
     async function* rest(): AsyncGenerator<ChatCompletionChunk> {
       try {
-        yield first.value;
+        yield* held;
         while (true) {
           let next: IteratorResult<ChatCompletionChunk>;
           try {

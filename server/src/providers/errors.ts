@@ -1,5 +1,5 @@
 import type { ProviderId } from '@qook/shared';
-import { isAccountSuspendedMessage, isBodySizeLimitMessage, isPromptTooLongMessage, isRetryableMessage, isRetryableStatus } from '../lib/freellmapi-adapted.js';
+import { isAccountSuspendedMessage, isBodySizeLimitMessage, isDailyQuotaMessage, isPromptTooLongMessage, isRetryableMessage, isRetryableStatus } from '../lib/freellmapi-adapted.js';
 
 /**
  * 제공사 호출이 실패했을 때 던지는 오류입니다.
@@ -71,18 +71,50 @@ export function shouldFailover(err: unknown): boolean {
   return isRetryableMessage(err instanceof Error ? err.message : String(err));
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+export const NOT_FOUND_COOLDOWN_MS = 10 * 60_000;
+/** 같은 모델이 이만큼 연달아 '모델 없음'이면 하루 쉬게 합니다 (원본 freellmapi의 model_not_found 연속 규칙). */
+export const NOT_FOUND_STREAK = 3;
+export const NOT_FOUND_LONG_COOLDOWN_MS = DAY_MS;
+
+/** 한도 초과 가운데 하루 한도를 다 쓴 경우인지 */
+export function isDailyLimit(err: unknown): boolean {
+  return err instanceof ProviderError && classifyError(err) === 'rate_limit' && isDailyQuotaMessage(err.message);
+}
+
+/** 그 시간대의 다음 자정까지 남은 시간(ms) */
+function msUntilMidnight(timeZone: string, now: number): number {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(new Date(now));
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  const elapsed = (get('hour') * 3600 + get('minute') * 60 + get('second')) * 1000;
+  return Math.max(60_000, DAY_MS - elapsed);
+}
+
+/**
+ * 하루 한도가 다시 채워질 때까지 남은 시간입니다.
+ * Gemini는 태평양 시간 자정에 초기화됩니다(catalog.ts의 무료 한도 설명 참고).
+ * 그 밖의 서비스는 시각을 알려 주지 않으면 원본 freellmapi처럼 UTC 자정으로 어림합니다.
+ */
+export function msUntilDailyReset(provider: ProviderId, now: number = Date.now()): number {
+  return msUntilMidnight(provider === 'gemini' ? 'America/Los_Angeles' : 'UTC', now);
+}
+
 /** 쿨다운 길이. Retry-After가 있으면 그 값을 우선합니다. */
-export function cooldownMsFor(err: unknown): number {
+export function cooldownMsFor(err: unknown, now: number = Date.now()): number {
   const cls = classifyError(err);
   const hinted = err instanceof ProviderError ? err.retryAfterMs : undefined;
   switch (cls) {
-    case 'rate_limit': return Math.max(hinted ?? 0, 30_000);
+    case 'rate_limit':
+      // 하루 한도를 다 썼으면 30초 뒤에 다시 보내도 같습니다. 초기화 시각까지 쉽니다.
+      if (hinted === undefined && isDailyLimit(err)) return msUntilDailyReset((err as ProviderError).provider, now);
+      return Math.max(hinted ?? 0, 30_000);
     case 'auth': return 5 * 60_000;
     // 결제·정지 문제는 사람이 고쳐야 풀리므로 하루 쉽니다 (서버를 다시 시작하면 초기화됩니다).
     // 1시간이면 풀릴 리 없는 키를 하루에 24번 다시 두드리게 됩니다 (원본 freellmapi도 하루).
     case 'billing':
     case 'suspended': return 24 * 60 * 60_000;
-    case 'not_found': return 10 * 60_000;
+    // 모델 없음이 이어지면 fallback.ts가 하루로 늘립니다.
+    case 'not_found': return NOT_FOUND_COOLDOWN_MS;
     case 'server':
     case 'timeout':
     case 'network': return Math.max(hinted ?? 0, 15_000);

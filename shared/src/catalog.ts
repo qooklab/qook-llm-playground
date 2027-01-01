@@ -9,11 +9,14 @@
 //   Cohere: https://docs.cohere.com/docs/image-inputs
 //   Groq:   https://console.groq.com/docs/vision
 //   Gemini: https://ai.google.dev/gemini-api/docs/image-understanding
+// 생각 깊이(reasoning_effort) 문서 (2027-01-01 확인):
+//   Groq:   https://console.groq.com/docs/reasoning  (GPT-OSS 20B와 120B만 low, medium, high를 받음)
+//   Gemini, OpenRouter, Cohere는 모델마다 받는 값이 달라 아직 넘기지 않습니다.
 // 무료 한도는 계정마다 다르며 문서에 표로 나오지 않습니다. 콘솔에서 확인하세요.
 //   Groq:   https://console.groq.com/settings/limits
 //   Gemini: https://aistudio.google.com/rate-limit
 
-import type { ProviderId } from './types.js';
+import type { ProviderId, ReasoningEffort } from './types.js';
 
 export interface ProviderInfo {
   id: ProviderId;
@@ -47,6 +50,8 @@ export interface ModelInfo {
   contextWindow?: number;
   /** 답하기 전에 속으로 생각하는 모델. 생각에 쓴 토큰도 한도에서 빠집니다. */
   thinking?: boolean;
+  /** 요청의 reasoning_effort로 생각 깊이를 고를 수 있는 모델이면, 받는 값의 목록 */
+  reasoningEfforts?: ReasoningEffort[];
   /** 사진을 읽을 수 있는 모델 */
   vision?: boolean;
   /** 사진을 보낼 때 max_tokens를 안 정했으면 이 값을 씁니다 (제공사 한도 때문에 필요한 모델만). */
@@ -102,6 +107,7 @@ interface ModelExtra {
   maker: string;
   contextWindow?: number;
   thinking?: boolean;
+  reasoningEfforts?: ReasoningEffort[];
   vision?: boolean;
   visionMaxTokens?: number;
 }
@@ -129,6 +135,7 @@ export const MODELS: ModelInfo[] = [
     maker: 'OpenAI',
     contextWindow: 131_072,
     thinking: true,
+    reasoningEfforts: ['low', 'medium', 'high'],
   }),
   model('gemini', 'gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite', '가볍고 빠른 Gemini', { autoPriority: 3, maker: 'Google', vision: true }),
   model('groq', 'openai/gpt-oss-20b', 'GPT-OSS 20B', 'OpenAI가 공개한 소형 모델. 빠르지만 복잡한 문제에는 약함', {
@@ -136,6 +143,7 @@ export const MODELS: ModelInfo[] = [
     maker: 'OpenAI',
     contextWindow: 131_072,
     thinking: true,
+    reasoningEfforts: ['low', 'medium', 'high'],
   }),
   model('gemini', 'gemini-3.6-flash', 'Gemini 3.6 Flash', '이전 세대 Flash', { maker: 'Google', vision: true }),
   model('groq', 'qwen/qwen3.8-27b', 'Qwen 3.8 27B (미리보기)', '여러 언어에 강한 모델. 미리보기라 예고 없이 사라질 수 있음', {

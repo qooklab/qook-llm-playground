@@ -20,6 +20,9 @@ export function hasImages(messages: ChatMessage[]): boolean {
   return messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url'));
 }
 
+/** 생각 깊이. 이 설정을 받는 모델(catalog의 reasoningEfforts)에만 넘기고, 다른 모델에서는 무시합니다. */
+export type ReasoningEffort = 'low' | 'medium' | 'high';
+
 export interface ChatCompletionRequest {
   /** 'auto'(또는 생략)이면 자동 선택, 아니면 '<제공사>/<모델 ID>' 형식 */
   model?: string;
@@ -27,6 +30,7 @@ export interface ChatCompletionRequest {
   stream?: boolean;
   temperature?: number;
   max_tokens?: number;
+  reasoning_effort?: ReasoningEffort;
 }
 
 /** 실패한 시도 하나의 기록 */

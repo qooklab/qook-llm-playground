@@ -13,6 +13,7 @@ if (problem) {
 const { app, registry } = createApp(config, {
   clientDist: path.join(REPO_ROOT, 'client', 'dist'),
   usageFile: path.join(REPO_ROOT, 'data', 'usage.json'),
+  cooldownFile: path.join(REPO_ROOT, 'data', 'cooldowns.json'),
 });
 
 app.listen(config.port, config.host, () => {

@@ -160,6 +160,7 @@ X-Fallback-Trail: gemini/gemini-3.8-flash=rate_limit
 - `POST /v1/audio/transcriptions`는 요청 본문으로 받은 녹음 파일(`Content-Type: audio/webm`, `audio/mp4` 등, 12MB까지)을 글자로 바꿔 `{"text":"..."}`로 돌려줍니다. `?language=ko`처럼 언어를 알려 줄 수 있습니다. OpenAI의 같은 이름 API와 달리 multipart가 아니라 파일 자체를 본문으로 보냅니다.
 - `GET /v1/models`는 키가 설정된 제공사의 모델 목록을 돌려줍니다.
 - `GET /api/usage/check`는 우리 모델 목록이 각 제공사의 현재 모델 목록에 있는지 점검한 결과를 돌려줍니다.
+- `reasoning_effort`(`low`, `medium`, `high`)로 생각 깊이를 정할 수 있습니다. 이 값을 받는다고 문서에서 확인한 모델(Groq의 GPT-OSS 두 모델)에만 넘기고, 다른 모델에서는 무시합니다. 화면에서는 "역할·말투" 안에서 고릅니다.
 - `GET /api/usage`는 제공사별 사용량(보낸 요청 수, 남은 한도)을 돌려줍니다. `APP_TOKEN`이 설정되어 있으면 토큰이 필요합니다.
 - OpenAI SDK에서는 `base_url`을 `http://127.0.0.1:3001/v1`로 바꾸면 됩니다. `APP_TOKEN`을 쓰지 않으면 `api_key`에는 아무 값이나 넣어도 됩니다.
 
@@ -175,7 +176,7 @@ X-Fallback-Trail: gemini/gemini-3.8-flash=rate_limit
 | 400 요청 형식 오류 | 넘어가도 같은 결과라 바로 돌려줌 | 오류를 그대로 돌려줌 |
 | 키가 하나도 없거나 고른 모델의 키가 없음 | 400과 안내 메시지(다시 보내도 같으므로 503이 아님) | 400과 안내 메시지 |
 
-실패한 모델은 서버 메모리에 잠시 쉬는 시간(쿨다운)을 기록해서 다음 자동 요청에서 뒤로 미룹니다. 기본값은 한도 초과 30초 이상(`Retry-After`가 있으면 그 값), 장애 15초, 키 오류 5분, 결제 필요와 계정 정지 하루입니다. 키 오류, 결제 필요, 계정 정지는 그 서비스의 계정 문제라 그 서비스의 모든 모델을 함께 쉬게 합니다. 쓸 수 있는 서비스가 모두 한도에 걸리면 429와 함께 쉬는 중이라고 알려 주고, 서비스가 다시 올 시간을 알려 줬으면 그 시간과 `Retry-After` 헤더를 함께 돌려줍니다. 스트리밍은 첫 조각을 받기 전까지만 전환할 수 있고, 답이 나오기 시작한 뒤에 끊기면 오류 이벤트를 보내고 끝냅니다.
+실패한 모델은 서버 메모리에 잠시 쉬는 시간(쿨다운)을 기록해서 다음 자동 요청에서 뒤로 미룹니다. 기본값은 한도 초과 30초 이상(`Retry-After`가 있으면 그 값), 장애 15초, 키 오류 5분, 모델 없음 10분(세 번 이어지면 하루), 결제 필요와 계정 정지 하루입니다. 하루 한도를 다 쓴 모델은 초기화 시각까지 쉽니다(Gemini는 태평양 시간 자정, 시각을 알려 주지 않는 다른 서비스는 UTC 자정으로 어림). 5분이 넘는 쿨다운은 `data/cooldowns.json`에 적어 서버를 다시 켜도 이어 갑니다(Render 무료 플랜처럼 파일이 지워지는 곳에서는 다시 시작). 키 오류, 결제 필요, 계정 정지는 그 서비스의 계정 문제라 그 서비스의 모든 모델을 함께 쉬게 합니다. 쓸 수 있는 서비스가 모두 한도에 걸리면 429와 함께 쉬는 중이라고 알려 주고, 서비스가 다시 올 시간을 알려 줬으면 그 시간과 `Retry-After` 헤더를 함께 돌려줍니다. 스트리밍은 답의 첫 글자를 받기 전까지만 전환할 수 있고(생각만 하다 답 없이 끝난 경우도 넘어감), 답이 나오기 시작한 뒤에 끊기면 오류 이벤트를 보내고 끝냅니다.
 
 ## 설정
 
@@ -241,7 +242,7 @@ client/   웹 화면
 | 화면 | `client/src/pages/PlaygroundPage.tsx`가 헤더를 읽어 응답 모델 표시 | `client/src/lib/api.ts`, `client/src/components/RouteBadge.tsx` |
 | 개발 프록시 | `client/vite.config.ts`의 `/v1`·`/api` 프록시 | `client/vite.config.ts` |
 
-원본 코드를 직접 가져온 곳은 `server/src/lib/freellmapi-adapted.ts` 하나입니다(`parseRetryAfterMs`, `safeHeaderValue`, `isRetryableError` 축약판, `isAccountSuspendedError`·`isContextTooLargeError`·`isBodySizeLimitMessage`의 판별 규칙). 파일 머리에 원본 저작권과 라이선스를 적었고, 원본 MIT 라이선스 전문은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다. 나머지는 구조만 참고해 새로 썼습니다.
+원본 코드를 직접 가져온 곳은 `server/src/lib/freellmapi-adapted.ts` 하나입니다(`parseRetryAfterMs`, `safeHeaderValue`, `isRetryableError` 축약판, `isAccountSuspendedError`·`isContextTooLargeError`·`isBodySizeLimitMessage`·`isDailyQuotaExhaustedError`의 판별 규칙). 파일 머리에 원본 저작권과 라이선스를 적었고, 원본 MIT 라이선스 전문은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다. 나머지는 구조만 참고해 새로 썼습니다.
 
 ## 라이선스
 

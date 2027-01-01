@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AUTO_MODEL_ID, findModel, MODELS, PROVIDERS, type AttemptRecord, type ChatMessage } from '@qook/shared';
+import { AUTO_MODEL_ID, findModel, MODELS, PROVIDERS, type AttemptRecord, type ChatMessage , type ReasoningEffort } from '@qook/shared';
 import { Answer } from '../components/Answer';
 import { AutoTextarea } from '../components/AutoTextarea';
 import { CopyButton } from '../components/CopyButton';
@@ -88,10 +88,28 @@ const readsImages = (modelId: string) => modelId === AUTO_MODEL_ID || Boolean(fi
 /** 화면이 맨 아래 근처에 있는지. 답변이 나오는 동안 이때만 따라 내려갑니다. */
 const nearBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
 
+const EFFORT_KEY = 'qook.reasoningEffort';
+const EFFORT_CHOICES: Array<{ value: ReasoningEffort | ''; label: string }> = [
+  { value: '', label: '기본' },
+  { value: 'low', label: '얕게' },
+  { value: 'medium', label: '보통' },
+  { value: 'high', label: '깊게' },
+];
+
 export function ChatPage({ status }: { status: Status | null }) {
   const [model, setModel] = useState(AUTO_MODEL_ID);
   const [system, setSystem] = useState('');
   const [showRole, setShowRole] = useState(false);
+  // 생각 깊이는 브라우저에 기억해 둡니다. ''는 모델의 기본값입니다.
+  const [effort, setEffort] = useState<ReasoningEffort | ''>(() => {
+    const saved = localStorage.getItem(EFFORT_KEY);
+    return saved === 'low' || saved === 'medium' || saved === 'high' ? saved : '';
+  });
+  const chooseEffort = (value: ReasoningEffort | '') => {
+    setEffort(value);
+    if (value) localStorage.setItem(EFFORT_KEY, value);
+    else localStorage.removeItem(EFFORT_KEY);
+  };
   const [input, setInput] = useState('');
   /** 보내기 전에 붙여 둔 사진 */
   const [attachments, setAttachments] = useState<string[]>([]);
@@ -237,6 +255,7 @@ export function ChatPage({ status }: { status: Status | null }) {
           onDelta: (answer) => update(turn.id, { answer }),
         },
         controller.signal,
+        { reasoningEffort: effort || undefined },
       );
       dirtyRef.current = true;
       // 다른 서비스로 갈아타서 받은 답은 소리가 다릅니다.
@@ -485,6 +504,16 @@ export function ChatPage({ status }: { status: Status | null }) {
                 placeholder="예: 초등학생도 이해할 수 있게 쉬운 말로 설명해 주세요."
                 className="field mt-2 text-[15px]"
               />
+              <p id="effort-label" className="mt-3 text-[13px] text-muted">
+                생각 깊이. 답하기 전에 속으로 생각하는 모델(GPT-OSS)에만 적용됩니다. 얕게 하면 답이 빨리 시작되고 한도를 덜 씁니다.
+              </p>
+              <div role="group" aria-labelledby="effort-label" className="mt-2 flex flex-wrap items-center gap-2">
+                {EFFORT_CHOICES.map((c) => (
+                  <button key={c.value} type="button" onClick={() => chooseEffort(c.value)} disabled={busy} aria-pressed={effort === c.value} className="btn btn-sm">
+                    {c.label}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
           {(notice || modelSwitched) && (

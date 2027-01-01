@@ -5,7 +5,7 @@
 
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { hasImages, type ApiErrorBody, type ChatCompletionResponse, type RoutedVia } from '@qook/shared';
+import { hasImages, type ApiErrorBody, type ChatCompletionResponse, type ModelInfo, type RoutedVia } from '@qook/shared';
 import { FallbackExhaustedError, runWithFallback } from '../fallback.js';
 import { safeHeaderValue } from '../lib/freellmapi-adapted.js';
 import type { ProviderRegistry } from '../providers/index.js';
@@ -45,6 +45,7 @@ const chatSchema = z.object({
   stream: z.boolean().optional(),
   temperature: z.number().min(0).max(2).optional(),
   max_tokens: z.number().int().positive().max(32_768).optional(),
+  reasoning_effort: z.enum(['low', 'medium', 'high']).optional(),
 });
 
 export function errorBody(message: string, type: string, code?: string, extra?: Partial<ApiErrorBody['error']>): ApiErrorBody {
@@ -131,7 +132,12 @@ export function chatRouter(
     const needsVision = hasImages(body.messages);
     const base = { temperature: body.temperature, signal: clientAbort.signal };
     /** 사진 질문에서 max_tokens를 안 정했으면 모델에 적어 둔 값을 씁니다 (Groq Qwen의 분당 출력 한도 때문). */
-    const optsFor = (m: { visionMaxTokens?: number }) => ({ ...base, max_tokens: body.max_tokens ?? (needsVision ? m.visionMaxTokens : undefined) });
+    const optsFor = (m: ModelInfo) => ({
+      ...base,
+      max_tokens: body.max_tokens ?? (needsVision ? m.visionMaxTokens : undefined),
+      // 생각 깊이는 그 값을 받는다고 문서에서 확인한 모델에만 넘깁니다. 모르는 값을 보내면 거절하는 서비스가 있습니다.
+      reasoningEffort: body.reasoning_effort && m.reasoningEfforts?.includes(body.reasoning_effort) ? body.reasoning_effort : undefined,
+    });
 
     try {
       const plan = planRoute(body.model, registry, cooldowns, settings.autoOrder, { needsVision });

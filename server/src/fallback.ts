@@ -4,7 +4,17 @@
 // 원본의 skipPlatforms/skipModels 구분을 그대로 따릅니다(아래 catch 블록 참고).
 
 import { PROVIDERS, type AttemptRecord, type ModelInfo, type ProviderId, type RoutedVia } from '@qook/shared';
-import { classifyError, cooldownMsFor, cooldownScopeFor, ProviderError, shouldFailover, skipsProvider } from './providers/errors.js';
+import {
+  classifyError,
+  cooldownMsFor,
+  cooldownScopeFor,
+  isDailyLimit,
+  NOT_FOUND_LONG_COOLDOWN_MS,
+  NOT_FOUND_STREAK,
+  ProviderError,
+  shouldFailover,
+  skipsProvider,
+} from './providers/errors.js';
 import type { ProviderAdapter } from './providers/openai-compat.js';
 import type { ProviderRegistry } from './providers/index.js';
 import type { CooldownTracker, RoutePlan } from './router.js';
@@ -64,12 +74,15 @@ export function roughDuration(ms: number): string {
 interface RetryHint {
   provider: ProviderId;
   ms: number;
+  /** 서비스가 알려 준 시간이 아니라 하루 한도 초기화 시각으로 셈한 값 */
+  daily: boolean;
 }
 
 /**
  * 모든 후보가 실패했을 때의 안내 문구입니다.
  * 전부 한도 초과라면 장애가 아니라 "쉬는 중"이므로 그렇게 말하고, 제공사가 알려 준 시간이 있으면 함께 알려 줍니다.
- * (freellmapi의 paused-keys 안내와 같은 취지. 우리가 어림한 쿨다운은 사실이 아니라서 시간으로 말하지 않습니다.)
+ * (freellmapi의 paused-keys 안내와 같은 취지. 우리가 어림한 30초 쿨다운은 사실이 아니라서 시간으로 말하지 않고,
+ *  서비스가 알려 준 시간과 하루 한도 초기화 시각만 말합니다.)
  */
 function exhaustedMessage(attempts: AttemptRecord[], hint: RetryHint | undefined): string {
   if (attempts.length === 0) return '시도할 수 있는 후보가 없습니다.';
@@ -77,7 +90,7 @@ function exhaustedMessage(attempts: AttemptRecord[], hint: RetryHint | undefined
     const count = new Set(attempts.map((a) => a.provider)).size;
     const head = count > 1 ? `쓸 수 있는 서비스 ${count}곳이 모두 한도에 걸려 쉬는 중입니다.` : '쓸 수 있는 서비스가 한도에 걸려 쉬는 중입니다.';
     const tail = hint
-      ? `${roughDuration(hint.ms)} 뒤에 ${PROVIDERS[hint.provider].name}부터 다시 쓸 수 있습니다(서비스가 알려 준 시간).`
+      ? `${roughDuration(hint.ms)} 뒤에 ${PROVIDERS[hint.provider].name}부터 다시 쓸 수 있습니다(${hint.daily ? '하루 한도가 초기화되는 시각' : '서비스가 알려 준 시간'}).`
       : '잠시 뒤에 다시 시도해 주세요. 다른 서비스의 키를 더 넣으면 덜 막힙니다.';
     return `${head} ${tail}`;
   }
@@ -115,6 +128,7 @@ export async function runWithFallback<T>(
           .slice(index + 1)
           .some((c) => c.provider !== model.provider && !skippedProviders.has(c.provider) && registry.has(c.provider));
       const value = await call(provider, model, { hasNext });
+      cooldowns.noteSuccess(model);
       return {
         value,
         routed: {
@@ -130,9 +144,16 @@ export async function runWithFallback<T>(
       lastError = err;
       attempts.push(toAttempt(model, err));
       // 키·결제·정지는 그 서비스의 모든 모델을, 그 밖에는 실패한 모델만 쉬게 합니다.
-      cooldowns.set(model, cooldownMsFor(err), cooldownScopeFor(err));
-      const retryAfterMs = err instanceof ProviderError && classifyError(err) === 'rate_limit' ? err.retryAfterMs : undefined;
-      if (retryAfterMs !== undefined && (!hint || retryAfterMs < hint.ms)) hint = { provider: model.provider, ms: retryAfterMs };
+      const cls = classifyError(err);
+      let cooldownMs = cooldownMsFor(err, now());
+      // '모델 없음'이 연달아 나면 목록에서 사라진 모델이므로 10분이 아니라 하루 쉬게 합니다.
+      if (cls === 'not_found' && cooldowns.noteNotFound(model) >= NOT_FOUND_STREAK) cooldownMs = NOT_FOUND_LONG_COOLDOWN_MS;
+      cooldowns.set(model, cooldownMs, cooldownScopeFor(err));
+      // 언제 풀리는지 아는 경우: 서비스가 Retry-After로 알려 줬거나, 하루 한도라 초기화 시각을 아는 경우.
+      const stated = err instanceof ProviderError && cls === 'rate_limit' ? err.retryAfterMs : undefined;
+      const daily = stated === undefined && isDailyLimit(err);
+      const retryAfterMs = stated ?? (daily ? cooldownMs : undefined);
+      if (retryAfterMs !== undefined && (!hint || retryAfterMs < hint.ms)) hint = { provider: model.provider, ms: retryAfterMs, daily };
 
       // 직접 선택은 넘어가지 않습니다. 요청 자체의 문제(400 등)도 다른 후보로 넘기지 않습니다.
       if (!plan.auto || !shouldFailover(err)) {

@@ -2,7 +2,7 @@
 // freellmapi의 PlaygroundPage(streamChat, readChatStream)처럼 X-Routed-Via와
 // X-Fallback-* 헤더를 읽어 "누가 답했고, 전환했는지"를 화면에 넘깁니다.
 
-import { findModel, type AttemptRecord, type ChatMessage, type ProviderId, type QuotaInfo, type ModelCheckResponse, type StatusResponse, type UsageResponse } from '@qook/shared';
+import { findModel, type AttemptRecord, type ChatMessage, type ProviderId, type QuotaInfo, type ModelCheckResponse, type StatusResponse, type UsageResponse , type ReasoningEffort } from '@qook/shared';
 
 const TOKEN_KEY = 'qook.appToken';
 
@@ -137,6 +137,8 @@ export async function streamChat(
   messages: ChatMessage[],
   handlers: { onRoute?: (route: RouteInfo | null) => void; onDelta: (fullText: string) => void },
   signal?: AbortSignal,
+  /** reasoningEffort: 생각 깊이. 이 설정을 받는 모델에만 서버가 넘깁니다. */
+  options: { reasoningEffort?: ReasoningEffort } = {},
 ): Promise<StreamResult> {
   const started = performance.now();
   const headers: Record<string, string> = { 'content-type': 'application/json' };
@@ -148,7 +150,7 @@ export async function streamChat(
     res = await fetch('/v1/chat/completions', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ model, messages, stream: true }),
+      body: JSON.stringify({ model, messages, stream: true, reasoning_effort: options.reasoningEffort }),
       signal,
     });
   } catch (err) {
